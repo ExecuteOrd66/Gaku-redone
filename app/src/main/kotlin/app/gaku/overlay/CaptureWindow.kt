@@ -33,6 +33,7 @@ class OverlayWord(
     val vertical: Boolean,
     val immersionState: ImmersionState = ImmersionState.fromWordStatus(word.status),
     val isOneTarget: Boolean = false,
+    val charBoxes: List<RectF> = emptyList(),
 )
 
 class OverlayChar(val line: Int, val index: Int, val box: RectF, val lowConfidence: Boolean, val corrected: Boolean)
@@ -96,6 +97,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
     var words: List<OverlayWord> = emptyList(); private set
     var chars: List<OverlayChar> = emptyList(); private set
+    private var wordRubySegments: List<List<RubySegment>> = emptyList()
     private var capturing = false
     private var frozen = false
     private var busyAlpha = 1f
@@ -107,6 +109,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     private val minSize = context.dpi(40)
     private val gripR = context.dp(14f)
     private val furiRect = RectF()
+    private val kanjiRect = RectF()
+    private val rubyRectPool = ArrayList<RectF>(16)
+    private var drawnRubyCount = 0
 
     init {
         val (sw, sh) = Overlay.screenSize(context)
@@ -162,7 +167,16 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     }
 
     fun setContent(words: List<OverlayWord>, chars: List<OverlayChar>) {
-        this.words = words; this.chars = chars; invalidate()
+        this.words = words
+        this.chars = chars
+        this.wordRubySegments = words.map { ow ->
+            if (ow.word.reading.isNotEmpty() && Kana.hasKanji(ow.word.surface)) {
+                RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading)
+            } else {
+                emptyList()
+            }
+        }
+        invalidate()
     }
 
     fun clearContent() = setContent(emptyList(), emptyList())
@@ -194,6 +208,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val gap = context.dp(1.5f)
         val glowPad = context.dp(2f)
 
+        // Pass 1: 1T spotlight glow and 5-state underlines
         for (ow in words) {
             if (!ow.word.isLookupable || ow.boxes.isEmpty()) continue
             if (show1TGlow && ow.isOneTarget) {
@@ -211,12 +226,26 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                     else -> 240
                 }
                 for (b in ow.boxes) {
-                    if (ow.vertical) canvas.drawLine(b.right + gap, b.top + gap, b.right + gap, b.bottom - gap, wordPaint)
+                    // In tategaki, keep status underline on the left so right-side ruby never collides.
+                    if (ow.vertical) canvas.drawLine(b.left - gap, b.top + gap, b.left - gap, b.bottom - gap, wordPaint)
                     else canvas.drawLine(b.left + gap, b.bottom + gap, b.right - gap, b.bottom + gap, wordPaint)
                 }
             }
-            if (furiMode != FuriganaMode.OFF && shouldDrawFurigana(ow, furiMode)) {
-                drawFurigana(canvas, ow)
+        }
+
+        // Pass 2: Precision kanji-aligned furigana on top of chrome/underlines with anti-collision
+        if (furiMode != FuriganaMode.OFF) {
+            drawnRubyCount = 0
+            for (idx in words.indices) {
+                val ow = words[idx]
+                if (!ow.word.isLookupable || ow.boxes.isEmpty()) continue
+                if (!shouldDrawFurigana(ow, furiMode)) continue
+                val segs = wordRubySegments.getOrElse(idx) {
+                    RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading)
+                }
+                if (segs.isNotEmpty()) {
+                    drawFurigana(canvas, ow, segs, show1TGlow && ow.isOneTarget)
+                }
             }
         }
     }
@@ -234,20 +263,207 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
     }
 
-    private fun drawFurigana(canvas: Canvas, ow: OverlayWord) {
-        val b = ow.boxes.firstOrNull() ?: return
-        val reading = ow.word.reading.take(10)
+    private fun drawFurigana(
+        canvas: Canvas,
+        ow: OverlayWord,
+        segments: List<RubySegment>,
+        hasOneTargetGlow: Boolean,
+    ) {
+        val wordBox = ow.boxes.firstOrNull() ?: return
+        for (seg in segments) {
+            if (!resolveKanjiRect(ow, wordBox, seg, kanjiRect)) continue
+            if (ow.vertical) {
+                drawVerticalRuby(canvas, kanjiRect, seg.ruby, hasOneTargetGlow)
+            } else {
+                drawHorizontalRuby(canvas, kanjiRect, seg.ruby, hasOneTargetGlow)
+            }
+        }
+    }
+
+    /**
+     * Resolves the exact target kanji bounding rect in local view coordinates for [seg].
+     * Unions exact per-character OCR boxes when available; otherwise slices [wordBox] proportionally
+     * along the text axis using `[seg.startCharIdx, seg.endCharIdxExclusive)`.
+     */
+    private fun resolveKanjiRect(
+        ow: OverlayWord,
+        wordBox: RectF,
+        seg: RubySegment,
+        out: RectF,
+    ): Boolean {
+        val start = seg.startCharIdx
+        val end = seg.endCharIdxExclusive
+        if (start < 0 || end <= start) return false
+
+        val cb = ow.charBoxes
+        if (cb.size >= end) {
+            val first = cb[start]
+            out.set(first)
+            for (i in start + 1 until end) {
+                val c = cb[i]
+                // Guard against line-wrapped kanji runs spanning two separate visual lines
+                val sameLine = if (ow.vertical) {
+                    abs(c.centerX() - first.centerX()) <= max(first.width(), 1f) * 0.85f
+                } else {
+                    abs(c.centerY() - first.centerY()) <= max(first.height(), 1f) * 0.85f
+                }
+                if (sameLine) out.union(c) else break
+            }
+            return true
+        }
+
+        val totalChars = ow.word.surface.length.coerceAtLeast(1)
+        val f0 = (start.toFloat() / totalChars).coerceIn(0f, 1f)
+        val f1 = (end.toFloat() / totalChars).coerceIn(f0, 1f)
+        if (f1 <= f0) return false
+        if (ow.vertical) {
+            out.set(
+                wordBox.left,
+                wordBox.top + wordBox.height() * f0,
+                wordBox.right,
+                wordBox.top + wordBox.height() * f1,
+            )
+        } else {
+            out.set(
+                wordBox.left + wordBox.width() * f0,
+                wordBox.top,
+                wordBox.left + wordBox.width() * f1,
+                wordBox.bottom,
+            )
+        }
+        return true
+    }
+
+    private fun drawHorizontalRuby(
+        canvas: Canvas,
+        target: RectF,
+        rawRuby: String,
+        hasOneTargetGlow: Boolean,
+    ) {
+        val reading = rawRuby.take(12)
+        if (reading.isEmpty()) return
         val tw = furiTextPaint.measureText(reading)
         val fm = furiTextPaint.fontMetrics
         val th = fm.descent - fm.ascent
         val padH = context.dp(3f)
         val padV = context.dp(1f)
-        val cx = b.centerX().coerceIn(tw / 2f + padH + 2f, max(tw / 2f + padH + 2f, width - tw / 2f - padH - 2f))
-        val bottom = (b.top - context.dp(1.5f)).coerceAtLeast(th + padV * 2f + 2f)
-        val top = bottom - th - padV * 2f
-        furiRect.set(cx - tw / 2f - padH, top, cx + tw / 2f + padH, bottom)
+        val pillW = tw + padH * 2f
+        val pillH = th + padV * 2f
+
+        val margin = borderInset.toFloat() + context.dp(1.5f)
+        val minLeft = margin
+        val maxLeft = (width - margin - pillW).coerceAtLeast(minLeft)
+
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
+        val bottom = (target.top - context.dp(1.5f) - extraGlowGap).coerceAtLeast(margin + pillH)
+        val top = bottom - pillH
+
+        var left = (target.centerX() - pillW / 2f).coerceIn(minLeft, maxLeft)
+        val minGap = context.dp(2f)
+        // Horizontal anti-collision against previously drawn pills on the same row
+        var adjusted = true
+        var guard = 0
+        while (adjusted && guard < 8) {
+            adjusted = false
+            guard++
+            for (i in 0 until drawnRubyCount) {
+                val prev = rubyRectPool[i]
+                val verticalOverlap = top < prev.bottom && bottom > prev.top
+                if (verticalOverlap && left < prev.right + minGap && left + pillW > prev.left - minGap) {
+                    val shifted = (prev.right + minGap).coerceAtMost(maxLeft)
+                    if (shifted > left + 0.5f) {
+                        left = shifted
+                        adjusted = true
+                    }
+                }
+            }
+        }
+
+        val right = left + pillW
+        furiRect.set(left, top, right, bottom)
         canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
-        canvas.drawText(reading, cx, bottom - padV - fm.descent, furiTextPaint)
+        canvas.drawText(reading, (left + right) / 2f, bottom - padV - fm.descent, furiTextPaint)
+        recordDrawnRuby(left, top, right, bottom)
+    }
+
+    private fun drawVerticalRuby(
+        canvas: Canvas,
+        target: RectF,
+        rawRuby: String,
+        hasOneTargetGlow: Boolean,
+    ) {
+        val reading = rawRuby.take(12)
+        if (reading.isEmpty()) return
+        val fm = furiTextPaint.fontMetrics
+        val charStep = furiTextPaint.textSize * 1.08f
+        var maxCharW = 0f
+        for (i in reading.indices) {
+            val w = furiTextPaint.measureText(reading, i, i + 1)
+            if (w > maxCharW) maxCharW = w
+        }
+        val padH = context.dp(2f)
+        val padV = context.dp(2f)
+        val pillW = maxCharW + padH * 2f
+        val pillH = charStep * reading.length + padV * 2f
+
+        val margin = borderInset.toFloat() + context.dp(1.5f)
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
+        val maxLeft = (width - margin - pillW).coerceAtLeast(margin)
+        val left = (target.right + context.dp(2f) + extraGlowGap).coerceIn(margin, maxLeft)
+        val right = left + pillW
+
+        val minTop = margin
+        val maxTop = (height - margin - pillH).coerceAtLeast(minTop)
+        var top = (target.centerY() - pillH / 2f).coerceIn(minTop, maxTop)
+        val minGap = context.dp(2f)
+        // Vertical anti-collision against previously drawn pills in the same column
+        var adjusted = true
+        var guard = 0
+        while (adjusted && guard < 8) {
+            adjusted = false
+            guard++
+            for (i in 0 until drawnRubyCount) {
+                val prev = rubyRectPool[i]
+                val horizontalOverlap = left < prev.right && right > prev.left
+                if (horizontalOverlap && top < prev.bottom + minGap && top + pillH > prev.top - minGap) {
+                    val shifted = (prev.bottom + minGap).coerceAtMost(maxTop)
+                    if (shifted > top + 0.5f) {
+                        top = shifted
+                        adjusted = true
+                    }
+                }
+            }
+        }
+
+        val bottom = top + pillH
+        furiRect.set(left, top, right, bottom)
+        canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
+
+        val cx = (left + right) / 2f
+        val midOffset = (fm.ascent + fm.descent) / 2f
+        for (i in reading.indices) {
+            val ch = reading[i]
+            val cellCy = top + padV + charStep * (i + 0.5f)
+            val baseline = cellCy - midOffset
+            if (ch == 'ー' || ch == '〜') {
+                canvas.save()
+                canvas.rotate(90f, cx, cellCy)
+                canvas.drawText(reading, i, i + 1, cx, baseline, furiTextPaint)
+                canvas.restore()
+            } else {
+                canvas.drawText(reading, i, i + 1, cx, baseline, furiTextPaint)
+            }
+        }
+        recordDrawnRuby(left, top, right, bottom)
+    }
+
+    private fun recordDrawnRuby(left: Float, top: Float, right: Float, bottom: Float) {
+        if (drawnRubyCount < rubyRectPool.size) {
+            rubyRectPool[drawnRubyCount].set(left, top, right, bottom)
+        } else {
+            rubyRectPool.add(RectF(left, top, right, bottom))
+        }
+        drawnRubyCount++
     }
 
     // ---------------------------------------------------------------------------------------------- touch

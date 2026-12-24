@@ -53,9 +53,9 @@ sha256sum -c SHA256SUMS.txt
 See [`SHA256SUMS.txt`](./SHA256SUMS.txt):
 
 ```text
-5199f11542200d8240e4dfef4cc18144b4b0723a3868f5d93f9e372170c49436  gaku-redone-standard-arm64-v8a.apk
-b1ead7f243e10c1570447982bbdb6c0e8e0e0fc3fe82f9f1d297420e1d4b30fa  gaku-redone-standard-armeabi-v7a.apk
-f2be5806c26227d93447e86dd5617e10546371fdd5473ec1b8c8df627c03115d  gaku-redone-standard-x86_64.apk
-65065018644b8353f8b92cced6b1718cc33620e1155ac3ddf75213342f317d36  gaku-redone-standard-universal.apk
-43ee2cd53501efe4d6767990a33fd65ba3726415ad01b79ea725853acbeeaf26  gaku-redone-huawei-kirin-arm64-v8a.apk
+87066ea8de6d85dc64afbf3081bc4214dbed6a443a190ee897415882241cdca1  gaku-redone-standard-arm64-v8a.apk
+51a09e53fcaf86a540d532e35cbee65afaf87c861f9c997a1f6dc929664e1d7a  gaku-redone-standard-armeabi-v7a.apk
+7cf236f8e51e10e464e60b5bd01113c07ba9e4266aa319790013f74ce7658d75  gaku-redone-standard-x86_64.apk
+b6b7b9c56012aa1fbe0c9599ff4d05bc17b92476f60669125aeb570983e2cd27  gaku-redone-standard-universal.apk
+5ea35048c2c798bf0ddaa46f5804bf77e35ec03ca02aa528450016043da2556b  gaku-redone-huawei-kirin-arm64-v8a.apk
 ```

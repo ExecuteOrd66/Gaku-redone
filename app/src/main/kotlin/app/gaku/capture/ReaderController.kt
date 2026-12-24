@@ -548,10 +548,33 @@ class ReaderController(
             val os = m.getOrElse(w.start) { w.start }
             val oe = if (w.end > w.start) m.getOrElse(w.end - 1) { w.end - 1 } + 1 else os
             val boxes = r.boxesFor(os, oe)
+            val charBoxes = if (w.end > w.start && w.end - w.start == w.surface.length) {
+                val perChar = ArrayList<RectF>(w.surface.length)
+                var complete = true
+                for (j in w.start until w.end) {
+                    val off = m.getOrElse(j) { -1 }
+                    val loc = if (off >= 0) r.charAt(off) else null
+                    if (loc == null) {
+                        complete = false
+                        break
+                    }
+                    perChar.add(localBox(r.lines[loc.first].chars[loc.second].box))
+                }
+                if (complete) perChar else emptyList()
+            } else {
+                emptyList()
+            }
             val vertical = r.charAt(os)?.let { r.lines[it.first].vertical } ?: false
             val st = app.immersion.effectiveState(w)
             val is1T = comp.isOneTarget && oneTargetLemma != null && w.lemma.ifEmpty { w.surface } == oneTargetLemma
-            OverlayWord(w, boxes.map { localBox(it) }, vertical, immersionState = st, isOneTarget = is1T)
+            OverlayWord(
+                word = w,
+                boxes = boxes.map { localBox(it) },
+                vertical = vertical,
+                immersionState = st,
+                isOneTarget = is1T,
+                charBoxes = charBoxes,
+            )
         }
         val thr = settings.correctThreshold
         val chars = r.lines.flatMapIndexed { li, l ->

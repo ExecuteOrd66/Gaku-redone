@@ -219,6 +219,270 @@ class VisualWalkthroughTest {
         saveBitmap(bmp, "04_overlay_auto_rescan_1t.png")
     }
 
+    @Test
+    fun capture04b_overlayFuriganaKanjiAlign() {
+        val ctx = Overlay.themed(app)
+        val (sw, sh) = phoneSizePx(ctx)
+        val bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        // Enable ALL furigana mode so every kanji run is rendered and visually verifiable
+        app.settings.prefs.edit()
+            .putString("furigana_mode", FuriganaMode.ALL.prefValue)
+            .commit()
+
+        // Sumi dark showcase backdrop
+        val bgPaint = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, sh.toFloat(),
+                intArrayOf(0xFF0E1424.toInt(), 0xFF19223A.toInt(), 0xFF121622.toInt()),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, sw.toFloat(), sh.toFloat(), bgPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF8FAFC.toInt()
+            textSize = sw * 0.044f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF94A3B8.toInt()
+            textSize = sw * 0.029f
+        }
+        val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE2E8F0.toInt()
+            textSize = sw * 0.032f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6121622.toInt() }
+        val cardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = 0x559FA8DA
+        }
+
+        canvas.drawText("Precision Kanji-Aligned Furigana QA", sw * 0.055f, sh * 0.048f, titlePaint)
+        canvas.drawText("Per-kanji OCR boxes • Okurigana stripped • Tategaki right-side ruby", sw * 0.055f, sh * 0.072f, subtitlePaint)
+
+        val marginH = (sw * 0.05f).toInt()
+        val noopListener = object : CaptureListener {
+            override fun onDoubleTap() {}
+            override fun onWordTap(w: OverlayWord) {}
+            override fun onCharLongPress(c: OverlayChar) {}
+            override fun onEmptyTap() {}
+            override fun onLongPressEmpty() {}
+            override fun onBoxChanged(fromUser: Boolean) {}
+            override fun onThreeFingerTap() {}
+        }
+
+        // ---- Section 1: Horizontal Yokogaki (okurigana, conjugations, multi-kanji, pure kanji) ----
+        val hCardTop = (sh * 0.095f).toInt()
+        val hCardBottom = (sh * 0.445f).toInt()
+        val hCardRect = RectF(marginH.toFloat(), hCardTop.toFloat(), (sw - marginH).toFloat(), hCardBottom.toFloat())
+        canvas.drawRoundRect(hCardRect, 28f, 28f, cardBg)
+        canvas.drawRoundRect(hCardRect, 28f, 28f, cardStroke)
+        canvas.drawText("Horizontal (Yokogaki) — Ruby Centered Strictly Above Kanji", hCardRect.left + 28f, hCardRect.top + 54f, sectionPaint)
+
+        val hRoi = Rect(
+            (hCardRect.left + 16f).toInt(),
+            (hCardRect.top + 80f).toInt(),
+            (hCardRect.right - 16f).toInt(),
+            (hCardRect.bottom - 20f).toInt(),
+        )
+        val hTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF8FAFC.toInt()
+            textSize = sw * 0.050f
+        }
+        val hFm = hTextPaint.fontMetrics
+        val hLine1 = "静かに見つめていた"
+        val hLine2 = "食べ物と図書館のお母さん"
+        val hLine1X = hRoi.left + 52f
+        val hLine1BaseY = hRoi.top + hRoi.height() * 0.34f
+        val hLine2X = hRoi.left + 52f
+        val hLine2BaseY = hRoi.top + hRoi.height() * 0.76f
+        canvas.drawText(hLine1, hLine1X, hLine1BaseY, hTextPaint)
+        canvas.drawText(hLine2, hLine2X, hLine2BaseY, hTextPaint)
+
+        fun hCharBoxes(line: String, lineX: Float, baseY: Float, start: Int, end: Int): List<RectF> {
+            val localOx = lineX - hRoi.left
+            val topY = (baseY - hRoi.top) + hFm.ascent
+            val botY = (baseY - hRoi.top) + hFm.descent
+            return (start until end).map { idx ->
+                val x0 = localOx + hTextPaint.measureText(line, 0, idx)
+                val x1 = localOx + hTextPaint.measureText(line, 0, idx + 1)
+                RectF(x0, topY, x1, botY)
+            }
+        }
+
+        fun unionOf(boxes: List<RectF>): RectF = RectF(boxes.first()).apply { boxes.drop(1).forEach { union(it) } }
+
+        val hWords = listOf(
+            // Line 1: 静かに (静→しず), 見つめていた (見→み)
+            run {
+                val cb = hCharBoxes(hLine1, hLine1X, hLine1BaseY, 0, 3)
+                OverlayWord(
+                    word = ParsedWord("静かに", 0, 3, "静か", "しずか", senses = listOf(Sense(listOf("adv"), listOf("quietly"))), status = WordStatus.LEARNING),
+                    boxes = listOf(unionOf(cb)),
+                    vertical = false,
+                    immersionState = ImmersionState.LEARNING,
+                    isOneTarget = false,
+                    charBoxes = cb,
+                )
+            },
+            run {
+                val cb = hCharBoxes(hLine1, hLine1X, hLine1BaseY, 3, 9)
+                OverlayWord(
+                    word = ParsedWord("見つめていた", 3, 9, "見つめる", "みつめる", senses = listOf(Sense(listOf("v1"), listOf("to gaze at"))), status = WordStatus.UNKNOWN),
+                    boxes = listOf(unionOf(cb)),
+                    vertical = false,
+                    immersionState = ImmersionState.UNKNOWN,
+                    isOneTarget = true,
+                    charBoxes = cb,
+                )
+            },
+            // Line 2: 食べ物 (食→た, 物→もの), 図書館 (図書館→としょかん), お母さん (母→かあ)
+            run {
+                val cb = hCharBoxes(hLine2, hLine2X, hLine2BaseY, 0, 3)
+                OverlayWord(
+                    word = ParsedWord("食べ物", 0, 3, "食べ物", "たべもの", senses = listOf(Sense(listOf("n"), listOf("food"))), status = WordStatus.LEARNING),
+                    boxes = listOf(unionOf(cb)),
+                    vertical = false,
+                    immersionState = ImmersionState.LEARNING,
+                    isOneTarget = false,
+                    charBoxes = cb,
+                )
+            },
+            run {
+                val cb = hCharBoxes(hLine2, hLine2X, hLine2BaseY, 4, 7)
+                OverlayWord(
+                    word = ParsedWord("図書館", 4, 7, "図書館", "としょかん", senses = listOf(Sense(listOf("n"), listOf("library"))), status = WordStatus.KNOWN),
+                    boxes = listOf(unionOf(cb)),
+                    vertical = false,
+                    immersionState = ImmersionState.KNOWN,
+                    isOneTarget = false,
+                    charBoxes = cb,
+                )
+            },
+            run {
+                val cb = hCharBoxes(hLine2, hLine2X, hLine2BaseY, 8, 12)
+                OverlayWord(
+                    word = ParsedWord("お母さん", 8, 12, "お母さん", "おかあさん", senses = listOf(Sense(listOf("n"), listOf("mother"))), status = WordStatus.DUE),
+                    boxes = listOf(unionOf(cb)),
+                    vertical = false,
+                    immersionState = ImmersionState.TRACKED,
+                    isOneTarget = false,
+                    charBoxes = cb,
+                )
+            },
+        )
+        val hWindow = CaptureWindow(ctx, app.settings, noopListener).apply { setContent(hWords, emptyList()) }
+        drawViewAt(canvas, hWindow, hRoi.left, hRoi.top, hRoi.width(), hRoi.height())
+
+        // ---- Section 2: Vertical Tategaki (right-side stacked ruby) ----
+        val vCardTop = (sh * 0.470f).toInt()
+        val vCardBottom = (sh * 0.960f).toInt()
+        val vCardRect = RectF(marginH.toFloat(), vCardTop.toFloat(), (sw - marginH).toFloat(), vCardBottom.toFloat())
+        canvas.drawRoundRect(vCardRect, 28f, 28f, cardBg)
+        canvas.drawRoundRect(vCardRect, 28f, 28f, cardStroke)
+        canvas.drawText("Vertical (Tategaki) — Right-Side Stacked Kanji Ruby", vCardRect.left + 28f, vCardRect.top + 54f, sectionPaint)
+
+        val vRoi = Rect(
+            (vCardRect.left + 16f).toInt(),
+            (vCardRect.top + 80f).toInt(),
+            (vCardRect.right - 16f).toInt(),
+            (vCardRect.bottom - 20f).toInt(),
+        )
+        val vTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF8FAFC.toInt()
+            textSize = sw * 0.052f
+            textAlign = Paint.Align.CENTER
+        }
+        val vFm = vTextPaint.fontMetrics
+        val vMidOffset = (vFm.ascent + vFm.descent) / 2f
+        val cellSize = sw * 0.066f
+
+        fun drawVerticalColumn(colText: String, colCenterX: Float, colStartY: Float): List<RectF> {
+            val localBoxes = ArrayList<RectF>(colText.length)
+            for (i in colText.indices) {
+                val cellTop = colStartY + i * cellSize
+                val cellCy = cellTop + cellSize / 2f
+                canvas.drawText(colText, i, i + 1, colCenterX, cellCy - vMidOffset, vTextPaint)
+                localBoxes.add(
+                    RectF(
+                        colCenterX - cellSize * 0.48f - vRoi.left,
+                        cellTop - vRoi.top,
+                        colCenterX + cellSize * 0.48f - vRoi.left,
+                        cellTop + cellSize - vRoi.top,
+                    ),
+                )
+            }
+            return localBoxes
+        }
+
+        // Right column (primary tategaki reading order): 彼女が静かに見上げた
+        val col1Text = "彼女が静かに見上げた"
+        val col1CenterX = vRoi.left + vRoi.width() * 0.68f
+        val col1StartY = vRoi.top + 78f
+        val col1Boxes = drawVerticalColumn(col1Text, col1CenterX, col1StartY)
+
+        // Left column (second tategaki column): 図書館の食べ物
+        val col2Text = "図書館の食べ物"
+        val col2CenterX = vRoi.left + vRoi.width() * 0.28f
+        val col2StartY = vRoi.top + 114f
+        val col2Boxes = drawVerticalColumn(col2Text, col2CenterX, col2StartY)
+
+        val vWords = listOf(
+            // Column 1: 彼女 (かのじょ), 静かに (静→しず), 見上げた (見上→みあ, 1T)
+            OverlayWord(
+                word = ParsedWord("彼女", 0, 2, "彼女", "かのじょ", senses = listOf(Sense(listOf("pn"), listOf("she"))), status = WordStatus.KNOWN),
+                boxes = listOf(unionOf(col1Boxes.subList(0, 2))),
+                vertical = true,
+                immersionState = ImmersionState.KNOWN,
+                isOneTarget = false,
+                charBoxes = col1Boxes.subList(0, 2),
+            ),
+            OverlayWord(
+                word = ParsedWord("静かに", 3, 6, "静か", "しずか", senses = listOf(Sense(listOf("adv"), listOf("quietly"))), status = WordStatus.LEARNING),
+                boxes = listOf(unionOf(col1Boxes.subList(3, 6))),
+                vertical = true,
+                immersionState = ImmersionState.LEARNING,
+                isOneTarget = false,
+                charBoxes = col1Boxes.subList(3, 6),
+            ),
+            OverlayWord(
+                word = ParsedWord("見上げた", 6, 10, "見上げる", "みあげる", senses = listOf(Sense(listOf("v1"), listOf("to look up at"))), status = WordStatus.UNKNOWN),
+                boxes = listOf(unionOf(col1Boxes.subList(6, 10))),
+                vertical = true,
+                immersionState = ImmersionState.UNKNOWN,
+                isOneTarget = true,
+                charBoxes = col1Boxes.subList(6, 10),
+            ),
+            // Column 2: 図書館 (としょかん), 食べ物 (食→た, 物→もの)
+            OverlayWord(
+                word = ParsedWord("図書館", 0, 3, "図書館", "としょかん", senses = listOf(Sense(listOf("n"), listOf("library"))), status = WordStatus.KNOWN),
+                boxes = listOf(unionOf(col2Boxes.subList(0, 3))),
+                vertical = true,
+                immersionState = ImmersionState.KNOWN,
+                isOneTarget = false,
+                charBoxes = col2Boxes.subList(0, 3),
+            ),
+            OverlayWord(
+                word = ParsedWord("食べ物", 4, 7, "食べ物", "たべもの", senses = listOf(Sense(listOf("n"), listOf("food"))), status = WordStatus.LEARNING),
+                boxes = listOf(unionOf(col2Boxes.subList(4, 7))),
+                vertical = true,
+                immersionState = ImmersionState.LEARNING,
+                isOneTarget = false,
+                charBoxes = col2Boxes.subList(4, 7),
+            ),
+        )
+        val vWindow = CaptureWindow(ctx, app.settings, noopListener).apply { setContent(vWords, emptyList()) }
+        drawViewAt(canvas, vWindow, vRoi.left, vRoi.top, vRoi.width(), vRoi.height())
+
+        saveBitmap(bmp, "04b_overlay_furigana_kanji_align.png")
+    }
+
     // -----------------------------------------------------------------------------------------
     // 05: WordDetailView (Pitch-colored headword, PitchGraphView, 5-Star Freq, 5-State, Anki, Span, Kanji, Helium)
     // -----------------------------------------------------------------------------------------
@@ -1264,6 +1528,9 @@ class VisualWalkthroughTest {
             return RectF(x0, topY, x1, botY)
         }
 
+        fun charBoxesFor(start: Int, end: Int): List<RectF> =
+            (start until end).map { i -> spanBox(i, i + 1) }
+
         val words = listOf(
             OverlayWord(
                 word = ParsedWord("彼女", 0, 2, "彼女", "かのじょ", senses = listOf(Sense(listOf("pn"), listOf("she"))), status = WordStatus.KNOWN),
@@ -1271,6 +1538,7 @@ class VisualWalkthroughTest {
                 vertical = false,
                 immersionState = ImmersionState.KNOWN,
                 isOneTarget = false,
+                charBoxes = charBoxesFor(0, 2),
             ),
             OverlayWord(
                 word = ParsedWord("静か", 3, 5, "静か", "しずか", senses = listOf(Sense(listOf("adj-na"), listOf("quiet"))), status = WordStatus.LEARNING),
@@ -1278,6 +1546,7 @@ class VisualWalkthroughTest {
                 vertical = false,
                 immersionState = ImmersionState.LEARNING,
                 isOneTarget = false,
+                charBoxes = charBoxesFor(3, 5),
             ),
             OverlayWord(
                 word = ParsedWord("窓", 6, 7, "窓", "まど", senses = listOf(Sense(listOf("n"), listOf("window"))), status = WordStatus.KNOWN),
@@ -1285,6 +1554,7 @@ class VisualWalkthroughTest {
                 vertical = false,
                 immersionState = ImmersionState.KNOWN,
                 isOneTarget = false,
+                charBoxes = charBoxesFor(6, 7),
             ),
             OverlayWord(
                 word = ParsedWord("外", 8, 9, "外", "そと", senses = listOf(Sense(listOf("n"), listOf("outside"))), status = WordStatus.KNOWN),
@@ -1292,6 +1562,7 @@ class VisualWalkthroughTest {
                 vertical = false,
                 immersionState = ImmersionState.KNOWN,
                 isOneTarget = false,
+                charBoxes = charBoxesFor(8, 9),
             ),
             OverlayWord(
                 word = sampleTargetWord(),
@@ -1299,6 +1570,7 @@ class VisualWalkthroughTest {
                 vertical = false,
                 immersionState = ImmersionState.UNKNOWN,
                 isOneTarget = true,
+                charBoxes = charBoxesFor(10, 16),
             ),
         )
 
