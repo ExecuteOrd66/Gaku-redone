@@ -1,0 +1,254 @@
+[
+  {
+    "id": "gakunext_h_kanji",
+    "category": "gaku_next_official",
+    "mode": "h",
+    "image": "gakunext_h_kanji.png",
+    "truth": "彼は図書館で難しい本を読んでいた。"
+  },
+  {
+    "id": "gakunext_h_two_lines",
+    "category": "gaku_next_official",
+    "mode": "h",
+    "image": "gakunext_h_two_lines.png",
+    "truth": "魔法使いが現れた！勇者は剣を構えた。"
+  },
+  {
+    "id": "gakunext_v_kanji",
+    "category": "gaku_next_official",
+    "mode": "v",
+    "image": "gakunext_v_kanji.png",
+    "truth": "彼は図書館で難しい本を読んでいた。"
+  },
+  {
+    "id": "gakunext_v_two_cols",
+    "category": "gaku_next_official",
+    "mode": "v",
+    "image": "gakunext_v_two_cols.png",
+    "truth": "吾輩は猫である。名前はまだ無い。"
+  },
+  {
+    "id": "syn_h_simple",
+    "category": "horizontal",
+    "mode": "h",
+    "image": "syn_h_simple.png",
+    "truth": "今日は良い天気ですね。",
+    "font_size": 34
+  },
+  {
+    "id": "syn_h_mixed",
+    "category": "horizontal",
+    "mode": "h",
+    "image": "syn_h_mixed.png",
+    "truth": "ゲームを始めますか？はい／いいえ",
+    "font_size": 32
+  },
+  {
+    "id": "syn_h_katakana_num",
+    "category": "horizontal",
+    "mode": "h",
+    "image": "syn_h_katakana_num.png",
+    "truth": "レベル99のドラゴンに1280ダメージ！",
+    "font_size": 30
+  },
+  {
+    "id": "syn_h_multiline_novel",
+    "category": "horizontal",
+    "mode": "h",
+    "image": "syn_h_multiline_novel.png",
+    "truth": "夕暮れの商店街を歩きながら、彼女は古い記憶を静かに思い返した。",
+    "font_size": 30
+  },
+  {
+    "id": "syn_h_subtitles",
+    "category": "horizontal",
+    "mode": "h",
+    "image": "syn_h_subtitles.png",
+    "truth": "「約束したじゃないか、必ず戻ってくるって」",
+    "font_size": 30
+  },
+  {
+    "id": "syn_small14_dense_kanji",
+    "category": "tiny_kanji_14px",
+    "mode": "h",
+    "image": "syn_small14_dense_kanji.png",
+    "truth": "憂鬱な議論が響き、複雑な意識が交錯する。",
+    "font_size": 14
+  },
+  {
+    "id": "syn_small16_lookalikes",
+    "category": "tiny_kanji_16px",
+    "mode": "h",
+    "image": "syn_small16_lookalikes.png",
+    "truth": "微妙な特徴を待ち、緑の縁を持つ鍵を探した。",
+    "font_size": 16
+  },
+  {
+    "id": "syn_small14_rpg_menu",
+    "category": "tiny_kanji_14px",
+    "mode": "h",
+    "image": "syn_small14_rpg_menu.png",
+    "truth": "装備変更　魔法一覧　状態確認作戦設定　記録保存　終了する",
+    "font_size": 14
+  },
+  {
+    "id": "syn_small16_high_stroke",
+    "category": "tiny_kanji_16px",
+    "mode": "h",
+    "image": "syn_small16_high_stroke.png",
+    "truth": "薔薇の香りが漂い、曖昧な躊躇を吹き飛ばす。",
+    "font_size": 16
+  },
+  {
+    "id": "syn_rare_jmdict_kanji",
+    "category": "rare_jmdict",
+    "mode": "h",
+    "image": "syn_rare_jmdict_kanji.png",
+    "truth": "綺麗な醤油皿の横で、彼女は小さく囁いた。",
+    "font_size": 28
+  },
+  {
+    "id": "syn_vn_dark_box",
+    "category": "vn_dark",
+    "mode": "h",
+    "image": "syn_vn_dark_box.png",
+    "truth": "「まさか、この遺跡が千年前の図書館だったとは……」「急ごう、もうすぐ夜が明けてしまう」",
+    "font_size": 26
+  },
+  {
+    "id": "syn_vn_dark_serif",
+    "category": "vn_dark",
+    "mode": "h",
+    "image": "syn_vn_dark_serif.png",
+    "truth": "月明かりの下、白い雪が音もなく降り積もる。",
+    "font_size": 28
+  },
+  {
+    "id": "syn_game_outlined",
+    "category": "game_ui",
+    "mode": "h",
+    "image": "syn_game_outlined.png",
+    "truth": "古の封印が解かれ、新たな冒険が始まる！",
+    "font_size": 28
+  },
+  {
+    "id": "syn_game_status",
+    "category": "game_ui",
+    "mode": "h",
+    "image": "syn_game_status.png",
+    "truth": "攻撃力345　防御力210　素早さ188",
+    "font_size": 22
+  },
+  {
+    "id": "syn_v_novel_serif",
+    "category": "vertical",
+    "mode": "v",
+    "image": "syn_v_novel_serif.png",
+    "truth": "静かな森の奥で古い時計が鳴った。",
+    "font_size": 34
+  },
+  {
+    "id": "syn_v_two_cols_gothic",
+    "category": "vertical",
+    "mode": "v",
+    "image": "syn_v_two_cols_gothic.png",
+    "truth": "雨が降り始めた。傘を忘れてしまった。",
+    "font_size": 32
+  },
+  {
+    "id": "syn_v_dense_kanji",
+    "category": "vertical",
+    "mode": "v",
+    "image": "syn_v_dense_kanji.png",
+    "truth": "図書館で歴史と哲学の書物を読む。",
+    "font_size": 32
+  },
+  {
+    "id": "syn_v_dark_vn",
+    "category": "vertical",
+    "mode": "v",
+    "image": "syn_v_dark_vn.png",
+    "truth": "星が瞬く夜空を見上げる。",
+    "font_size": 34
+  },
+  {
+    "id": "stress_12px_dense_kanji",
+    "category": "stress_tiny12",
+    "mode": "h",
+    "image": "stress_12px_dense_kanji.png",
+    "truth": "複雑な議論と繊細な認識が響き合う。",
+    "font_size": 12
+  },
+  {
+    "id": "stress_jpeg35_vn",
+    "category": "stress_jpeg",
+    "mode": "h",
+    "image": "stress_jpeg35_vn.png",
+    "truth": "「大丈夫、きっと明日は晴れるはずだよ」",
+    "font_size": 24
+  },
+  {
+    "id": "stress_blur_16px",
+    "category": "stress_blur",
+    "mode": "h",
+    "image": "stress_blur_16px.png",
+    "truth": "静寂の図書館で禁断の魔導書を開いた。",
+    "font_size": 16
+  },
+  {
+    "id": "stress_low_contrast_vn",
+    "category": "stress_low_contrast",
+    "mode": "h",
+    "image": "stress_low_contrast_vn.png",
+    "truth": "霧の向こうに古い灯台の光が見えた。",
+    "font_size": 24
+  },
+  {
+    "id": "stress_gradient_jrpg",
+    "category": "stress_gradient",
+    "mode": "h",
+    "image": "stress_gradient_jrpg.png",
+    "truth": "経験値を450獲得！レベルが上がった！",
+    "font_size": 24
+  },
+  {
+    "id": "stress_long_subtitle",
+    "category": "stress_long_line",
+    "mode": "h",
+    "image": "stress_long_subtitle.png",
+    "truth": "東京駅から新幹線に乗って京都の古い寺院を巡る旅に出かけた。",
+    "font_size": 24
+  },
+  {
+    "id": "stress_v_3col_manga",
+    "category": "stress_vertical",
+    "mode": "v",
+    "image": "stress_v_3col_manga.png",
+    "truth": "風が強く吹く。雲が流れていく。夜が近づいている。",
+    "font_size": 26
+  },
+  {
+    "id": "stress_jpeg35_small15",
+    "category": "stress_jpeg",
+    "mode": "h",
+    "image": "stress_jpeg35_small15.png",
+    "truth": "微妙な徴候を見逃さず、慎重に判断せよ。",
+    "font_size": 15
+  },
+  {
+    "id": "stress_halfwidth_kata",
+    "category": "stress_mixed",
+    "mode": "h",
+    "image": "stress_halfwidth_kata.png",
+    "truth": "HP120/250 MP45 ｱｲﾃﾑ使用",
+    "font_size": 22
+  },
+  {
+    "id": "stress_rare_vn_kanji",
+    "category": "rare_jmdict",
+    "mode": "h",
+    "image": "stress_rare_vn_kanji.png",
+    "truth": "憂鬱な表情を浮かべ、曖昧に微笑んで頷いた。",
+    "font_size": 22
+  }
+]

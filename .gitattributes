@@ -1,0 +1,9 @@
+# Binary assets are all <= 21.1 MB (well under GitHub's 50 MB threshold),
+# so standard Git storage is used for zero-friction clones without LFS pointer issues.
+*.tflite binary
+*.ms binary
+*.gdict binary
+*.bin binary
+*.so binary
+*.jar binary
+*.png binary

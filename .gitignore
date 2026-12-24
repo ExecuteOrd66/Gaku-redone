@@ -1,0 +1,29 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/
+keystore.properties
+*.jks
+*.keystore
+/release/
+/keystore/
+/.kotlin/
+__pycache__/
+*.pyc
+*.tmp
+qa_artifacts/
+
+# Packaged APK outputs (distributed via GitHub Releases; keep dist/APK_GUIDE.md & dist/SHA256SUMS.txt)
+dist/*.apk
+
+# Local tool caches, venvs, and host-compiled build artifacts
+tools/ocr_optimizer/out/
+tools/ocr_optimizer/.venv/
+tools/gdict_compiler/build/
+tools/gdict_compiler/compile_gdict
+native/gaku-native/build*/
+native/sudachi-jni/target/

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Base.Theme.Gaku" parent="Theme.Material3.DayNight">
+        <item name="colorPrimary">@color/gaku_primary</item>
+        <item name="colorOnPrimary">@color/gaku_on_primary</item>
+        <item name="colorPrimaryContainer">@color/gaku_primary_soft</item>
+        <item name="colorOnPrimaryContainer">@color/gaku_on_primary_soft</item>
+        <item name="colorSecondary">@color/gaku_accent</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">@color/gaku_accent_soft</item>
+        <item name="colorOnSecondaryContainer">@color/gaku_ink</item>
+        <item name="colorTertiary">@color/gaku_matcha</item>
+        <item name="android:colorBackground">@color/gaku_paper</item>
+        <item name="android:windowBackground">@color/gaku_paper</item>
+        <item name="colorSurface">@color/gaku_paper</item>
+        <item name="colorOnSurface">@color/gaku_ink</item>
+        <item name="colorOnSurfaceVariant">@color/gaku_ink2</item>
+        <item name="colorSurfaceContainerLowest">@color/gaku_card</item>
+        <item name="colorSurfaceContainerLow">@color/gaku_card</item>
+        <item name="colorSurfaceContainer">@color/gaku_card</item>
+        <item name="colorSurfaceContainerHigh">@color/gaku_card_alt</item>
+        <item name="colorSurfaceContainerHighest">@color/gaku_card_alt</item>
+        <item name="colorOutline">@color/gaku_ink2</item>
+        <item name="colorOutlineVariant">@color/gaku_hairline</item>
+        <item name="android:textColorPrimary">@color/gaku_ink</item>
+        <item name="android:textColorSecondary">@color/gaku_ink2</item>
+        <item name="shapeAppearanceSmallComponent">@style/Shape.Gaku.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/Shape.Gaku.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/Shape.Gaku.Large</item>
+        <item name="shapeAppearanceCornerSmall">@style/Shape.Gaku.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/Shape.Gaku.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/Shape.Gaku.Large</item>
+        <item name="materialCardViewStyle">@style/Widget.Gaku.Card</item>
+        <item name="actionBarStyle">@style/Widget.Gaku.ActionBar</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay</item>
+    </style>
+    <style name="Theme.Gaku" parent="Base.Theme.Gaku" />
+
+    <style name="Shape.Gaku.Small" parent="ShapeAppearance.Material3.SmallComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+    <style name="Shape.Gaku.Medium" parent="ShapeAppearance.Material3.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+    <style name="Shape.Gaku.Large" parent="ShapeAppearance.Material3.LargeComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+
+    <style name="Widget.Gaku.Card" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">@color/gaku_card</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">@color/gaku_hairline</item>
+        <item name="shapeAppearance">@style/Shape.Gaku.Large</item>
+    </style>
+
+    <style name="Widget.Gaku.ActionBar" parent="Widget.Material3.ActionBar.Solid">
+        <item name="background">@color/gaku_paper</item>
+        <item name="elevation">0dp</item>
+        <item name="titleTextStyle">@style/TextAppearance.Gaku.BarTitle</item>
+    </style>
+    <style name="TextAppearance.Gaku.BarTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textColor">@color/gaku_ink</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Theme.Gaku.Overlay" parent="Theme.Material3.Dark.NoActionBar" />
+</resources>

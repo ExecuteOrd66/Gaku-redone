@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="threads"><item>1</item><item>2</item><item>4</item><item>6</item><item>8</item></string-array>
+    <string-array name="direction_labels"><item>Auto</item><item>Horizontal</item><item>Vertical</item></string-array>
+    <string-array name="direction_values"><item>AUTO</item><item>HORIZONTAL</item><item>VERTICAL</item></string-array>
+    <string-array name="threshold_labels"><item>70%</item><item>80%</item><item>85%</item><item>90%</item><item>95%</item></string-array>
+    <string-array name="threshold_values"><item>0.70</item><item>0.80</item><item>0.85</item><item>0.90</item><item>0.95</item></string-array>
+    <string-array name="color_labels"><item>Indigo (Sumi)</item><item>Blue</item><item>Vermilion</item><item>Matcha</item><item>Kin Gold</item><item>Purple</item><item>White</item><item>Black</item></string-array>
+    <string-array name="color_values"><item>#3949AB</item><item>#0064FF</item><item>#E5533D</item><item>#4E9A5B</item><item>#D4A017</item><item>#8E24AA</item><item>#FFFFFF</item><item>#000000</item></string-array>
+    <string-array name="thickness"><item>1</item><item>2</item><item>3</item><item>4</item><item>6</item></string-array>
+    <string-array name="rescan_sensitivity_labels"><item>Sensitive (subtle changes)</item><item>Balanced (recommended)</item><item>Strict (ignore animation noise)</item></string-array>
+    <string-array name="rescan_sensitivity_values"><item>sensitive</item><item>balanced</item><item>strict</item></string-array>
+    <string-array name="furigana_mode_labels"><item>Off</item><item>Unknown &amp; Learning only</item><item>All Kanji</item></string-array>
+    <string-array name="furigana_mode_values"><item>off</item><item>unknown_learning</item><item>all</item></string-array>
+    <string-array name="tts_backend_labels"><item>Local On-Device (Free, Offline)</item><item>Gemini Native TTS (AI Studio Key)</item><item>Google Cloud TTS (Chirp3-HD / Neural2)</item></string-array>
+    <string-array name="tts_backend_values"><item>local</item><item>gemini</item><item>cloud</item></string-array>
+    <string-array name="tts_gemini_model_labels"><item>Gemini 3.8 Flash-Lite TTS (Fast, Free Tier)</item><item>Gemini 3.8 Flash TTS (Studio, Free Tier)</item></string-array>
+    <string-array name="tts_gemini_model_values"><item>gemini-3.8-flash-lite-tts</item><item>gemini-3.8-flash-tts</item></string-array>
+    <string-array name="tts_cap_labels"><item>Unlimited (0)</item><item>250k chars / mo</item><item>950k chars / mo (Chirp3/Neural2 free cap)</item><item>3.8M chars / mo (WaveNet free cap)</item></string-array>
+    <string-array name="tts_cap_values"><item>0</item><item>250000</item><item>950000</item><item>3800000</item></string-array>
+    <string-array name="tts_cache_mb_labels"><item>25 MB</item><item>50 MB (Default)</item><item>100 MB</item><item>250 MB</item></string-array>
+    <string-array name="tts_cache_mb_values"><item>25</item><item>50</item><item>100</item><item>250</item></string-array>
+    <string-array name="helium_model_labels"><item>Gemini Helium (Default • Free &amp; Paid)</item><item>Gemini 3.5 Flash-Lite (Ultra-fast • Free &amp; Paid)</item><item>Gemini Neon (Paid • Frontier Fast)</item><item>Gemini Carbon (Paid • Deepest Reasoning)</item></string-array>
+    <string-array name="helium_model_values"><item>gemini-helium</item><item>gemini-3.5-flash-lite</item><item>gemini-4-neon</item><item>gemini-4-carbon</item></string-array>
+    <string-array name="helium_thinking_labels"><item>Minimal (Instant)</item><item>Low (Default)</item><item>Medium (Deeper)</item><item>High (Deepest)</item></string-array>
+    <string-array name="helium_thinking_values"><item>minimal</item><item>low</item><item>medium</item><item>high</item></string-array>
+    <string-array name="parser_labels"><item>Offline (bundled JMdict)</item><item>Jiten.moe</item><item>JPDB</item></string-array>
+    <string-array name="parser_values"><item>offline</item><item>jiten</item><item>jpdb</item></string-array>
+    <string-array name="offline_tokenizer_labels"><item>Sudachi (if installed)</item><item>Built-in</item></string-array>
+    <string-array name="offline_tokenizer_values"><item>sudachi</item><item>builtin</item></string-array>
+    <string-array name="sync_labels"><item>Automatic (Jiten preferred)</item><item>Jiten.moe</item><item>JPDB</item><item>Local only</item></string-array>
+    <string-array name="sync_values"><item>auto</item><item>jiten</item><item>jpdb</item><item>none</item></string-array>
+    <string-array name="young"><item>7</item><item>14</item><item>21</item><item>30</item></string-array>
+    <string-array name="anki_labels"><item>Disabled</item><item>AnkiDroid (on device)</item><item>AnkiConnect (desktop)</item></string-array>
+    <string-array name="anki_values"><item>none</item><item>ankidroid</item><item>ankiconnect</item></string-array>
+    <string-array name="srs_mode_labels"><item>Automatic (Jiten sync if a Jiten key is set)</item><item>Jiten (review offline, sync later)</item><item>Local only (Gaku FSRS)</item><item>Remote live (Jiten / JPDB schedules)</item></string-array>
+    <string-array name="srs_mode_values"><item>auto</item><item>jiten</item><item>local</item><item>remote</item></string-array>
+    <string-array name="fsrs_versions"><item>FSRS-7</item><item>FSRS-6</item></string-array>
+    <string-array name="retention_labels"><item>80%</item><item>85%</item><item>88%</item><item>90%</item><item>92%</item><item>95%</item></string-array>
+    <string-array name="retention_values"><item>0.80</item><item>0.85</item><item>0.88</item><item>0.90</item><item>0.92</item><item>0.95</item></string-array>
+    <string-array name="new_per_day"><item>0</item><item>5</item><item>10</item><item>20</item><item>30</item><item>50</item><item>100</item></string-array>
+</resources>

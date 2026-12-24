@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="gaku_gutter">16dp</dimen>
+    <dimen name="gaku_gap">8dp</dimen>
+    <dimen name="gaku_radius">18dp</dimen>
+    <dimen name="gaku_radius_small">12dp</dimen>
+</resources>

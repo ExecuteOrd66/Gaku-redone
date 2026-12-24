@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude Android Keystore-encrypted API keys DataStore from Auto Backup -->
+    <exclude domain="file" path="datastore/gaku_secrets.preferences_pb" />
+    <exclude domain="root" path="no_backup/datastore/gaku_secrets.preferences_pb" />
+</full-backup-content>

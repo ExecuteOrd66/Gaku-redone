@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:android="http://schemas.android.com/apk/res/android">
+    <PreferenceCategory app:title="OCR &amp; Models" app:iconSpaceReserved="false">
+        <Preference app:key="ocr_model_tier" app:title="OCR model quality &amp; size" app:summary="Balanced GPU-FP16 (13.0 MB)" app:iconSpaceReserved="false" />
+        <ListPreference app:key="ocr_accelerator" app:title="Inference accelerator" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="ocr_threads" app:title="CPU threads" app:defaultValue="4" app:entries="@array/threads" app:entryValues="@array/threads" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="text_direction" app:title="Text direction" app:defaultValue="AUTO" app:entries="@array/direction_labels" app:entryValues="@array/direction_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="strip_furigana" app:title="Ignore furigana" app:summary="Drop small kana readings printed above/beside kanji" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="auto_correct" app:title="Kanji auto-correction" app:summary="Fix look-alike characters using script context and the dictionary" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="correct_threshold" app:title="Uncertain-character threshold" app:defaultValue="0.85" app:entries="@array/threshold_labels" app:entryValues="@array/threshold_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Auto-Rescan &amp; Overlay" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="auto_rescan_enabled" app:title="Auto-Rescan" app:summary="Hands-free OCR when text changes and stays static" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="auto_rescan_static_ms" app:title="Static settle time (ms)" android:defaultValue="100" app:min="50" android:max="500" app:seekBarIncrement="25" app:showSeekBarValue="true" app:updatesContinuously="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="auto_rescan_sensitivity" app:title="Change sensitivity" app:defaultValue="balanced" app:entries="@array/rescan_sensitivity_labels" app:entryValues="@array/rescan_sensitivity_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="show_floating_toolbar" app:title="Overlay quick toolbar" app:summary="Show Auto-Rescan, Freeze, 1T HUD, Speak, Explain, and Log strip" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="instant_mode" app:title="Instant mode" app:summary="Read automatically after moving or resizing the box" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="underline_words" app:title="Underline words by status" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="furigana_mode" app:title="Progressive furigana overlay" app:defaultValue="off" app:entries="@array/furigana_mode_labels" app:entryValues="@array/furigana_mode_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="show_1t_glow" app:title="Highlight 1T (i+1) sentences" app:summary="Subtly spotlight sentences with exactly 1 unknown word" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="snap_enabled" app:title="Snap guides" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="show_preset_bar" app:title="Preset bar on long-press" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="border_color" app:title="Border colour" app:defaultValue="#3949AB" app:entries="@array/color_labels" app:entryValues="@array/color_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="border_thickness" app:title="Border thickness" app:defaultValue="2" app:entries="@array/thickness" app:entryValues="@array/thickness" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Auto-TTS &amp; Voice" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="auto_tts_enabled" app:title="Auto-TTS" app:summary="Speak newly recognised Japanese lines automatically (interrupts previous)" app:defaultValue="false" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tts_backend" app:title="TTS backend" app:defaultValue="local" app:entries="@array/tts_backend_labels" app:entryValues="@array/tts_backend_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="tts_voice_picker" app:title="Voice" app:summary="Default Japanese voice" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tts_gemini_model" app:title="Gemini TTS model" app:defaultValue="gemini-3.8-flash-lite-tts" app:entries="@array/tts_gemini_model_labels" app:entryValues="@array/tts_gemini_model_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="tts_speech_rate_pct" app:title="Speech rate (%)" android:defaultValue="100" app:min="50" android:max="200" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="tts_pitch_pct" app:title="Voice pitch (%)" android:defaultValue="100" app:min="50" android:max="200" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tts_monthly_char_cap" app:title="Cloud TTS monthly soft cap" app:defaultValue="950000" app:entries="@array/tts_cap_labels" app:entryValues="@array/tts_cap_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="tts_cloud_api_key" app:title="Google Cloud TTS API key (Keystore)" app:summary="Not set · optional GCP key" app:iconSpaceReserved="false" />
+        <Preference app:key="tts_install_jp_voice" app:title="Install / check on-device Japanese voice" app:summary="Checks Android Text-to-Speech ja-JP data" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Google Helium AI (Explain)" app:iconSpaceReserved="false">
+        <Preference app:key="helium_api_key" app:title="Google AI Studio API key (Keystore)" app:summary="Not set · shared with Gemini Native TTS (Free Tier available)" app:iconSpaceReserved="false" />
+        <Preference app:key="helium_verify_key" app:title="Verify API key" app:summary="Test your Google AI Studio key against Google Helium" app:iconSpaceReserved="false" />
+        <ListPreference app:key="helium_model_preset" app:title="Model" app:defaultValue="gemini-helium" app:entries="@array/helium_model_labels" app:entryValues="@array/helium_model_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="helium_custom_model_id" app:title="Custom model ID override" app:summary="Optional (blank uses selected preset)" app:iconSpaceReserved="false" />
+        <ListPreference app:key="helium_thinking_level" app:title="Thinking level" app:defaultValue="low" app:entries="@array/helium_thinking_labels" app:entryValues="@array/helium_thinking_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="helium_send_crop_image" app:title="Send cropped OCR image" app:summary="Let multimodal Helium cross-check visual kanji if OCR misreads" app:defaultValue="false" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Storage &amp; Caches" app:iconSpaceReserved="false">
+        <Preference app:key="storage_breakdown" app:title="Storage usage breakdown" app:summary="Inspect live MB for OCR models, dictionaries, TTS &amp; Helium caches" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tts_cache_max_mb" app:title="TTS audio cache cap" app:defaultValue="50" app:entries="@array/tts_cache_mb_labels" app:entryValues="@array/tts_cache_mb_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="clear_tts_cache" app:title="Clear TTS audio cache" app:summary="Calculating…" app:iconSpaceReserved="false" />
+        <Preference app:key="clear_helium_cache" app:title="Clear Helium AI explanation cache" app:summary="Calculating…" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Dictionary &amp; SRS" app:iconSpaceReserved="false">
+        <ListPreference app:key="parser_backend" app:title="Parser" app:defaultValue="offline" app:entries="@array/parser_labels" app:entryValues="@array/parser_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="offline_tokenizer" app:title="Offline tokenizer" app:defaultValue="sudachi" app:entries="@array/offline_tokenizer_labels" app:entryValues="@array/offline_tokenizer_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="sync_target" app:title="Sync reviews to" app:defaultValue="auto" app:entries="@array/sync_labels" app:entryValues="@array/sync_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="young_threshold" app:title="Young → mature after (days)" app:defaultValue="21" app:entries="@array/young" app:entryValues="@array/young" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="definition_language" app:title="Definition language" app:defaultValue="en" app:entries="@array/definition_language_labels" app:entryValues="@array/definition_language_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="manage_dictionaries" app:title="Manage dictionaries…" app:summary="Sudachi tokenizer download, Yomitan dictionaries (.zip)" app:iconSpaceReserved="false" />
+        <Preference app:key="anki_sync_known" app:title="Sync known words from AnkiDroid" app:summary="Import mature cards (≥21d) into Known status" app:iconSpaceReserved="false" />
+        <Preference app:key="vocab_export_import" app:title="Export / Import vocabulary (JSON &amp; CSV)" app:summary="100% portable backup of your tracked words" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Review" app:iconSpaceReserved="false">
+        <ListPreference app:key="srs_mode" app:title="Review schedule owner" app:defaultValue="auto" app:entries="@array/srs_mode_labels" app:entryValues="@array/srs_mode_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="fsrs_version" app:title="Scheduler" app:defaultValue="FSRS-7" app:entries="@array/fsrs_versions" app:entryValues="@array/fsrs_versions" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="desired_retention" app:title="Desired retention" app:defaultValue="0.90" app:entries="@array/retention_labels" app:entryValues="@array/retention_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="new_per_day" app:title="New cards per day" app:defaultValue="20" app:entries="@array/new_per_day" app:entryValues="@array/new_per_day" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Jiten.moe" app:iconSpaceReserved="false">
+        <EditTextPreference app:key="jiten_api_key" app:title="API key" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="jiten_api_url" app:title="API URL" app:defaultValue="https://api.jiten.moe/api" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="jiten_study_deck" app:title="Study deck id for mined words" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="pick_jiten_deck" app:title="Choose study deck…" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="JPDB (optional)" app:iconSpaceReserved="false">
+        <EditTextPreference app:key="jpdb_api_key" app:title="API key" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="jpdb_mining_deck" app:title="Mining deck id" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="pick_jpdb_deck" app:title="Choose mining deck…" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Anki" app:iconSpaceReserved="false">
+        <ListPreference app:key="anki_target" app:title="Export to" app:defaultValue="none" app:entries="@array/anki_labels" app:entryValues="@array/anki_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="anki_connect_url" app:title="AnkiConnect URL" app:defaultValue="http://10.0.2.2:8765" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="anki_deck" app:title="Deck" app:defaultValue="Mining" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <EditTextPreference app:key="anki_model" app:title="Note type (fields Front/Back)" app:defaultValue="Basic" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <Preference app:key="anki_browse" app:title="Test AnkiConnect (open browser)" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

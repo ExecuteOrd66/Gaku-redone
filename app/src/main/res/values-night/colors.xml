@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gaku_primary">#9FA8DA</color>
+    <color name="gaku_on_primary">#121640</color>
+    <color name="gaku_primary_soft">#2A3050</color>
+    <color name="gaku_on_primary_soft">#DDE1FF</color>
+    <color name="gaku_accent">#FF8A75</color>
+    <color name="gaku_accent_soft">#3A2522</color>
+    <color name="gaku_matcha">#7CC488</color>
+    <color name="gaku_kin">#E8C14A</color>
+    <color name="gaku_paper">#15181D</color>
+    <color name="gaku_card">#20242C</color>
+    <color name="gaku_card_alt">#2A2F39</color>
+    <color name="gaku_ink">#F1F3F5</color>
+    <color name="gaku_ink2">#A6ADBA</color>
+    <color name="gaku_hairline">#26FFFFFF</color>
+    <color name="gaku_hero">#252B4A</color>
+    <color name="gaku_on_hero">#F1F3F5</color>
+</resources>

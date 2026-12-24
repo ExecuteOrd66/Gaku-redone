@@ -1,0 +1,5 @@
+5199f11542200d8240e4dfef4cc18144b4b0723a3868f5d93f9e372170c49436  gaku-redone-standard-arm64-v8a.apk
+b1ead7f243e10c1570447982bbdb6c0e8e0e0fc3fe82f9f1d297420e1d4b30fa  gaku-redone-standard-armeabi-v7a.apk
+f2be5806c26227d93447e86dd5617e10546371fdd5473ec1b8c8df627c03115d  gaku-redone-standard-x86_64.apk
+65065018644b8353f8b92cced6b1718cc33620e1155ac3ddf75213342f317d36  gaku-redone-standard-universal.apk
+43ee2cd53501efe4d6767990a33fd65ba3726415ad01b79ea725853acbeeaf26  gaku-redone-huawei-kirin-arm64-v8a.apk

@@ -1,0 +1,335 @@
+{
+  "schema_version": 1,
+  "engine": "PaddleOCR PP-OCRv6 on LiteRT 2.5.0",
+  "baseline_gaku_next": {
+    "total_size_bytes": 20634211,
+    "total_size_mb": 20.63,
+    "cer_pct": 0.784,
+    "fixtures": 32,
+    "total_chars": 638
+  },
+  "charset_pruning": {
+    "profile": "jp_strict",
+    "original_dict_lines": 18708,
+    "original_classes": 18710,
+    "pruned_dict_lines": 7730,
+    "pruned_classes": 7732,
+    "reduction_pct": 58.67,
+    "breakdown": {
+      "jis0208": 6415,
+      "cp932_extra": 215,
+      "jmdict_extra": 422,
+      "kd2_extra": 18,
+      "jp_core_extra": 605,
+      "lookalike_sink_extra": 55
+    }
+  },
+  "default_tier_id": "balanced_fp16",
+  "winning_balanced_variant": "balanced_fp16",
+  "tiers": [
+    {
+      "id": "ultra_lite",
+      "display_name": "Ultra-Lite (Fastest / Smallest)",
+      "description": "PP-OCRv6_tiny_det (640, FP16) + JP-pruned PP-OCRv6_small_rec (W8A32). Smallest storage footprint and ~4-5x faster text detection on low-end devices; uses small_rec so full Japanese recognition is preserved (never tiny_rec).",
+      "bundled_default": false,
+      "is_default": false,
+      "downloadable": true,
+      "total_size_bytes": 5320458,
+      "total_size_mb": 5.32,
+      "savings_vs_gaku_next_pct": 74.2,
+      "litert_min_version": "2.5.0",
+      "zero_flex_ops": true,
+      "gpu_fp16_native": false,
+      "xnnpack_cpu_supported": true,
+      "kirin_compatible": true,
+      "det": {
+        "file": "ppocrv6_tiny_det_640_fp16.tflite",
+        "size_bytes": 932960,
+        "size_mb": 0.93,
+        "sha256": "6bbbcc249ab656a74f29291047db8124e0111e2ad20181a1e5cacf0f40916fc2",
+        "input_shape": [
+          1,
+          640,
+          640,
+          3
+        ],
+        "output_shape": [
+          1,
+          640,
+          640,
+          1
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 11
+      },
+      "rec": {
+        "file": "ppocrv6_small_rec_640_jp_w8a32.tflite",
+        "size_bytes": 4356880,
+        "size_mb": 4.36,
+        "sha256": "4bd44473bee4a090b6288b414883f6c0e70f1b360b5958fbee330b99c10a3686",
+        "input_shape": [
+          1,
+          48,
+          640,
+          3
+        ],
+        "output_shape": [
+          1,
+          80,
+          7732
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 6
+      },
+      "dict": {
+        "file": "ppocrv6_dict_jp.txt",
+        "size_bytes": 30618,
+        "size_mb": 0.03,
+        "sha256": "88f89a23b3bdc501e20fdc83fe2fcc260262231a0847325bbb71bc8af49ec1b8",
+        "lines": 7730,
+        "classes": 7732
+      },
+      "verified_metrics": {
+        "fixtures": 32,
+        "total_chars": 638,
+        "cer_pct": 2.194,
+        "cer_delta_pp_vs_baseline": 1.41,
+        "exact_match_count": 29,
+        "top5_char_recall_pct": 96.55,
+        "det_box_recall_pct": 100.0,
+        "det_mean_box_iou": 0.9147,
+        "strict_non_regression_pass": false
+      }
+    },
+    {
+      "id": "balanced",
+      "display_name": "Compact W8 (7.12 MB Storage Saver)",
+      "description": "PP-OCRv6_small_det (736) + JP-pruned PP-OCRv6_small_rec (7,732 classes covering 100% JIS X 0208 + CP932 + JMdict + Lookalikes) [balanced_compact]. Strict <=0.1pp CER non-regression vs gaku-next with major storage reduction.",
+      "bundled_default": false,
+      "is_default": false,
+      "downloadable": true,
+      "total_size_bytes": 7124514,
+      "total_size_mb": 7.12,
+      "savings_vs_gaku_next_pct": 65.5,
+      "litert_min_version": "2.5.0",
+      "zero_flex_ops": true,
+      "gpu_fp16_native": false,
+      "xnnpack_cpu_supported": true,
+      "kirin_compatible": true,
+      "det": {
+        "file": "ppocrv6_small_det_736_w8a32.tflite",
+        "size_bytes": 2737016,
+        "size_mb": 2.74,
+        "sha256": "acf726aec4a5056b78cb2f6a3922fbf81fb63971a3993c0c4be49c72dbf737ad",
+        "input_shape": [
+          1,
+          736,
+          736,
+          3
+        ],
+        "output_shape": [
+          1,
+          736,
+          736,
+          1
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 11
+      },
+      "rec": {
+        "file": "ppocrv6_small_rec_640_jp_w8a32.tflite",
+        "size_bytes": 4356880,
+        "size_mb": 4.36,
+        "sha256": "4bd44473bee4a090b6288b414883f6c0e70f1b360b5958fbee330b99c10a3686",
+        "input_shape": [
+          1,
+          48,
+          640,
+          3
+        ],
+        "output_shape": [
+          1,
+          80,
+          7732
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 6
+      },
+      "dict": {
+        "file": "ppocrv6_dict_jp.txt",
+        "size_bytes": 30618,
+        "size_mb": 0.03,
+        "sha256": "88f89a23b3bdc501e20fdc83fe2fcc260262231a0847325bbb71bc8af49ec1b8",
+        "lines": 7730,
+        "classes": 7732
+      },
+      "verified_metrics": {
+        "fixtures": 32,
+        "total_chars": 638,
+        "cer_pct": 0.784,
+        "cer_delta_pp_vs_baseline": 0.0,
+        "exact_match_count": 30,
+        "top5_char_recall_pct": 98.9,
+        "det_box_recall_pct": 100.0,
+        "det_mean_box_iou": 0.9813,
+        "strict_non_regression_pass": true
+      }
+    },
+    {
+      "id": "balanced_fp16",
+      "display_name": "Balanced FP16 (Default Bundled)",
+      "description": "PP-OCRv6_small_det (736, FP16) + JP-pruned PP-OCRv6_small_rec (640, FP16, 7,732 classes). 100% native ML Drift GPU FP16_WITH_FP32_ACCUM & XNNPACK FP16 with 0.999 detector IoU.",
+      "bundled_default": true,
+      "is_default": true,
+      "downloadable": false,
+      "total_size_bytes": 13027306,
+      "total_size_mb": 13.03,
+      "savings_vs_gaku_next_pct": 36.9,
+      "litert_min_version": "2.5.0",
+      "zero_flex_ops": true,
+      "gpu_fp16_native": true,
+      "xnnpack_cpu_supported": true,
+      "kirin_compatible": true,
+      "det": {
+        "file": "ppocrv6_small_det_736_fp16.tflite",
+        "size_bytes": 5012352,
+        "size_mb": 5.01,
+        "sha256": "e1ee1a08658db79e8132621dc409a8f626502b55224f3c722c2bed8948925f99",
+        "input_shape": [
+          1,
+          736,
+          736,
+          3
+        ],
+        "output_shape": [
+          1,
+          736,
+          736,
+          1
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 11
+      },
+      "rec": {
+        "file": "ppocrv6_small_rec_640_jp_fp16.tflite",
+        "size_bytes": 7984336,
+        "size_mb": 7.98,
+        "sha256": "d4bfa48ace7aec981a8d2de45da4784140d87521457bf1ed9b6a94d6ce7c930c",
+        "input_shape": [
+          1,
+          48,
+          640,
+          3
+        ],
+        "output_shape": [
+          1,
+          80,
+          7732
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 6
+      },
+      "dict": {
+        "file": "ppocrv6_dict_jp.txt",
+        "size_bytes": 30618,
+        "size_mb": 0.03,
+        "sha256": "88f89a23b3bdc501e20fdc83fe2fcc260262231a0847325bbb71bc8af49ec1b8",
+        "lines": 7730,
+        "classes": 7732
+      },
+      "verified_metrics": {
+        "fixtures": 32,
+        "total_chars": 638,
+        "cer_pct": 0.784,
+        "cer_delta_pp_vs_baseline": 0.0,
+        "exact_match_count": 30,
+        "top5_char_recall_pct": 98.9,
+        "det_box_recall_pct": 100.0,
+        "det_mean_box_iou": 0.9994,
+        "strict_non_regression_pass": true
+      }
+    },
+    {
+      "id": "high_accuracy",
+      "display_name": "High Accuracy (Full 18.7k Multilingual)",
+      "description": "PP-OCRv6_small_det (736, FP16) + unpruned 18,710-class PP-OCRv6_small_rec (640, FP16). On-demand download for rare CJK-Ext / classical kanji and full multilingual support.",
+      "bundled_default": false,
+      "is_default": false,
+      "downloadable": true,
+      "total_size_bytes": 15736231,
+      "total_size_mb": 15.74,
+      "savings_vs_gaku_next_pct": 23.7,
+      "litert_min_version": "2.5.0",
+      "zero_flex_ops": true,
+      "gpu_fp16_native": true,
+      "xnnpack_cpu_supported": true,
+      "kirin_compatible": true,
+      "det": {
+        "file": "ppocrv6_small_det_736_fp16.tflite",
+        "size_bytes": 5012352,
+        "size_mb": 5.01,
+        "sha256": "e1ee1a08658db79e8132621dc409a8f626502b55224f3c722c2bed8948925f99",
+        "input_shape": [
+          1,
+          736,
+          736,
+          3
+        ],
+        "output_shape": [
+          1,
+          736,
+          736,
+          1
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 11
+      },
+      "rec": {
+        "file": "ppocrv6_small_rec_640_full_fp16.tflite",
+        "size_bytes": 10648932,
+        "size_mb": 10.65,
+        "sha256": "a13d9d680aff8403490c865a82238f0ec37e52d953e258adab23e9155a953e18",
+        "input_shape": [
+          1,
+          48,
+          640,
+          3
+        ],
+        "output_shape": [
+          1,
+          80,
+          18710
+        ],
+        "layout": "NHWC",
+        "flex_ops": 0,
+        "xnnpack_delegates": 6
+      },
+      "dict": {
+        "file": "ppocrv6_dict_full.txt",
+        "size_bytes": 74947,
+        "size_mb": 0.07,
+        "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+        "lines": 18708,
+        "classes": 18710
+      },
+      "verified_metrics": {
+        "fixtures": 32,
+        "total_chars": 638,
+        "cer_pct": 0.784,
+        "cer_delta_pp_vs_baseline": 0.0,
+        "exact_match_count": 30,
+        "top5_char_recall_pct": 98.9,
+        "det_box_recall_pct": 100.0,
+        "det_mean_box_iou": 0.9994,
+        "strict_non_regression_pass": true
+      }
+    }
+  ]
+}
