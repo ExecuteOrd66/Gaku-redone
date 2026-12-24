@@ -18,7 +18,6 @@ use std::fmt::Debug;
 use thiserror::Error;
 
 use crate::config::ConfigError;
-use crate::dic::build::error::DicBuildError;
 use crate::dic::character_category::Error as CharacterCategoryError;
 use crate::dic::description::DescriptionError;
 use crate::dic::error::DictionaryCompatibilityError;
@@ -52,9 +51,6 @@ pub enum SudachiError {
 
     #[error("Invalid UTF-16: {0}")]
     FromUtf16(#[from] std::string::FromUtf16Error),
-
-    #[error("Regex error")]
-    RegexError { cause: Box<fancy_regex::Error> },
 
     #[error("Error from nom {0}")]
     NomParseError(String),
@@ -119,9 +115,6 @@ pub enum SudachiError {
     #[error("Input is too long, it can't be more than {1} bytes, was {0}")]
     InputTooLong(usize, usize),
 
-    #[error(transparent)]
-    DictionaryCompilationError(#[from] DicBuildError),
-
     #[error("MorphemeList is borrowed, make sure that all Ref<> are dropped")]
     MorphemeListBorrowed,
 }
@@ -132,12 +125,6 @@ impl From<std::io::Error> for SudachiError {
             cause: e,
             context: String::from("IO Error"),
         }
-    }
-}
-
-impl From<fancy_regex::Error> for SudachiError {
-    fn from(e: fancy_regex::Error) -> Self {
-        SudachiError::RegexError { cause: Box::new(e) }
     }
 }
 

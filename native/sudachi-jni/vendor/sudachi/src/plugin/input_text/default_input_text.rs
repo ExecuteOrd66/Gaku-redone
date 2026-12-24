@@ -18,9 +18,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::path::PathBuf;
 
-use aho_corasick::{
-    AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, Anchored, MatchKind, StartKind,
-};
 use serde::Deserialize;
 use serde_json::Value;
 use unicode_normalization::{is_nfkc_quick, IsNormalized, UnicodeNormalization};
@@ -42,12 +39,9 @@ pub struct DefaultInputTextPlugin {
     /// Set of characters to skip normalization
     ignore_normalize_set: HashSet<char, RoMu>,
     /// Mapping from a character to the maximum char_length of possible replacement
-    key_lengths: HashMap<char, usize>,
+    key_lengths: HashMap<char, usize, RoMu>,
     /// Replacement mapping
     replace_char_map: HashMap<String, String>,
-    /// Checks whether the string contains symbols to normalize
-    checker: Option<AhoCorasick>,
-    replacements: Vec<String>,
 }
 
 /// Struct corresponds with raw config json file.
@@ -70,7 +64,7 @@ impl DefaultInputTextPlugin {
     ///     Empty or line starts with "#" will be ignored
     fn read_rewrite_lists<T: BufRead>(&mut self, reader: T) -> SudachiResult<()> {
         let mut ignore_normalize_set = HashSet::with_hasher(RoMu::new());
-        let mut key_lengths = HashMap::new();
+        let mut key_lengths = HashMap::with_hasher(RoMu::new());
         let mut replace_char_map = HashMap::new();
         for (i, line) in reader.lines().enumerate() {
             let line = line?;
@@ -123,27 +117,6 @@ impl DefaultInputTextPlugin {
         self.key_lengths = key_lengths;
         self.replace_char_map = replace_char_map;
 
-        let mut values: Vec<String> = Vec::new();
-        let mut keys: Vec<String> = Vec::new();
-
-        for (k, v) in self.replace_char_map.iter() {
-            keys.push(k.clone());
-            values.push(v.clone());
-        }
-
-        self.checker = Some(
-            AhoCorasickBuilder::new()
-                .kind(Some(AhoCorasickKind::DFA))
-                .match_kind(MatchKind::LeftmostLongest)
-                .start_kind(StartKind::Both)
-                .build(keys.clone())
-                .map_err(|e| {
-                    PluginError::InvalidDataFormat(format!("failed to parse rewrite.def: {e:?}"))
-                })?,
-        );
-
-        self.replacements = values;
-
         Ok(())
     }
 
@@ -152,55 +125,79 @@ impl DefaultInputTextPlugin {
         self.ignore_normalize_set.contains(&ch)
     }
 
+    /// Leftmost-longest replacement match starting at byte `offset` with first char `ch`.
+    #[inline]
+    fn match_replacement(&self, cur: &str, offset: usize, ch: char) -> Option<(usize, &str)> {
+        let max_chars = *self.key_lengths.get(&ch)?;
+        let rest = &cur[offset..];
+        if max_chars == 1 {
+            let end = ch.len_utf8();
+            return self
+                .replace_char_map
+                .get(&rest[..end])
+                .map(|r| (offset + end, r.as_str()));
+        }
+        // Collect byte end offsets for 1..=max_chars characters, then check longest first.
+        let mut ends = [0usize; 8];
+        let mut count = 0usize;
+        let limit = max_chars.min(ends.len());
+        for (rel, c) in rest.char_indices() {
+            let end = rel + c.len_utf8();
+            if count < limit {
+                ends[count] = end;
+                count += 1;
+            }
+            if count == limit {
+                break;
+            }
+        }
+        for &end in ends[..count].iter().rev() {
+            if let Some(r) = self.replace_char_map.get(&rest[..end]) {
+                return Some((offset + end, r.as_str()));
+            }
+        }
+        None
+    }
+
     /// Fast case: lowercasing is not needed and the string is already in NFKC
-    /// Use AhoCorasick automaton to find all replacements and replace them
-    ///
-    /// Ignores are not used here, forced replacements have higher priority
-    /// Fast version does not need to walk every character!
     fn replace_fast<'a>(
         &'a self,
         buffer: &InputBuffer,
         mut replacer: InputEditor<'a>,
     ) -> SudachiResult<InputEditor<'a>> {
         let cur = buffer.current();
-        let checker = self.checker.as_ref().unwrap();
+        let mut min_offset = 0;
 
-        let ac_input = aho_corasick::Input::new(cur).anchored(Anchored::No);
-
-        for m in checker.find_iter(ac_input) {
-            let replacement = self.replacements[m.pattern()].as_str();
-            replacer.replace_ref(m.start()..m.end(), replacement);
+        for (offset, ch) in cur.char_indices() {
+            if offset < min_offset {
+                continue;
+            }
+            if let Some((end, replacement)) = self.match_replacement(cur, offset, ch) {
+                min_offset = end;
+                replacer.replace_ref(offset..end, replacement);
+            }
         }
 
         Ok(replacer)
     }
 
     /// Slow case: need to handle lowercasing or NFKC normalization
-    /// Slow version needs to walk every character
     fn replace_slow<'a>(
         &'a self,
         buffer: &InputBuffer,
         mut replacer: InputEditor<'a>,
     ) -> SudachiResult<InputEditor<'a>> {
         let cur = buffer.current();
-        let checker = self.checker.as_ref().unwrap();
         let mut min_offset = 0;
-
-        let mut ac_input = aho_corasick::Input::new(cur)
-            .anchored(Anchored::Yes)
-            .earliest(true);
 
         for (offset, ch) in cur.char_indices() {
             if offset < min_offset {
                 continue;
             }
-            ac_input.set_start(offset);
-            // 1. replacement as defined by char.def
-            if let Some(m) = checker.find(ac_input.clone()) {
-                let range = m.range();
-                let replacement = self.replacements[m.pattern()].as_str();
-                min_offset = range.end;
-                replacer.replace_ref(range, replacement);
+            // 1. replacement as defined by rewrite.def
+            if let Some((end, replacement)) = self.match_replacement(cur, offset, ch) {
+                min_offset = end;
+                replacer.replace_ref(offset..end, replacement);
                 continue;
             }
 

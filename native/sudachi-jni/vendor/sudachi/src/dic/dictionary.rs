@@ -120,16 +120,31 @@ impl JapaneseDictionary {
         storage: SudachiDicData,
         chardef: CharacterCategory,
     ) -> SudachiResult<JapaneseDictionary> {
-        let system_binary =
-            BinaryDictionary::load_system(unsafe { storage.system_static_slice() })?;
-        let system_signature = system_binary.compatibility_key().to_owned();
-        let description = system_binary.description.clone();
+        let sys_slice = unsafe { storage.system_static_slice() };
+        let (system_signature, description, mut grammar, lexicon_set) =
+            if sys_slice.starts_with(crate::dic::gsd1::GSD1_MAGIC) {
+                let hdr = crate::dic::gsd1::Gsd1Header::parse(sys_slice)?;
+                let pos_list = crate::dic::gsd1::load_gsd1_pos_list(sys_slice, &hdr)?;
+                let conn = crate::dic::connect::ConnectionMatrix::from_compact(
+                    crate::dic::gsd1::CompactConnMatrix::from_gsd1(sys_slice, &hdr)?,
+                );
+                let num_pos = pos_list.len();
+                let grammar = Grammar::from_parts(pos_list, conn);
+                let compact_lex = crate::dic::gsd1::CompactLexicon::from_gsd1(sys_slice, &hdr)?;
+                let lexicon_set = LexiconSet::new(Lexicon::from_compact(compact_lex), num_pos);
+                let desc = Description::new_gsd1(hdr.num_indexed, hdr.num_total);
+                ("GSD1".to_owned(), desc, grammar, lexicon_set)
+            } else {
+                let system_binary = BinaryDictionary::load_system(sys_slice)?;
+                let sig = system_binary.compatibility_key().to_owned();
+                let desc = system_binary.description.clone();
+                let grammar = Grammar::from_system_binary(system_binary.grammar)?;
+                let lexicon_set =
+                    LexiconSet::from_system_binary(system_binary.lexicon, grammar.pos_list.len());
+                (sig, desc, grammar, lexicon_set)
+            };
 
-        let mut grammar = Grammar::from_system_binary(system_binary.grammar)?;
         grammar.set_character_category(chardef);
-
-        let lexicon_set =
-            LexiconSet::from_system_binary(system_binary.lexicon, grammar.pos_list.len());
 
         let plugins = { Plugins::load(cfg, &mut grammar)? };
         if plugins.oov.is_empty() {

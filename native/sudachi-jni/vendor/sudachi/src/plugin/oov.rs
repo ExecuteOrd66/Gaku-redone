@@ -22,13 +22,11 @@ use crate::config::Config;
 use crate::dic::grammar::Grammar;
 use crate::input_text::InputBuffer;
 use crate::plugin::oov::mecab_oov::MeCabOovPlugin;
-use crate::plugin::oov::regex_oov::RegexOovProvider;
 use crate::plugin::oov::simple_oov::SimpleOovPlugin;
 use crate::plugin::PluginCategory;
 use crate::prelude::*;
 
 pub mod mecab_oov;
-pub mod regex_oov;
 pub mod simple_oov;
 
 /// Trait of plugin to provide oov node during tokenization
@@ -63,7 +61,6 @@ impl PluginCategory for dyn OovProviderPlugin {
         match name {
             "SimpleOovPlugin" => Some(Box::<SimpleOovPlugin>::default()),
             "MeCabOovPlugin" => Some(Box::<MeCabOovPlugin>::default()),
-            "RegexOovProvider" => Some(Box::<RegexOovProvider>::default()),
             _ => None,
         }
     }

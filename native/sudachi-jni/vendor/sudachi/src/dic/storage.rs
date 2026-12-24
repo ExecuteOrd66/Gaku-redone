@@ -14,13 +14,27 @@
  *  limitations under the License.
  */
 
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapOptions};
 use nom::AsBytes;
+use std::fs::File;
+use std::mem::ManuallyDrop;
 
 pub enum Storage {
     File(Mmap),
     Borrowed(&'static [u8]),
     Owned(Vec<u8>),
+}
+
+impl Storage {
+    /// Zero-copy mmap of a sub-range `[offset..offset+len]` of an open Unix file descriptor (e.g. Android AssetFileDescriptor).
+    /// Does NOT take ownership of `fd` (caller closes `fd` safely after `mmap` succeeds).
+    #[cfg(unix)]
+    pub unsafe fn from_raw_fd_range(fd: i32, offset: u64, len: usize) -> std::io::Result<Self> {
+        use std::os::unix::io::FromRawFd;
+        let file = ManuallyDrop::new(File::from_raw_fd(fd));
+        let mmap = MmapOptions::new().offset(offset).len(len).map(&*file)?;
+        Ok(Storage::File(mmap))
+    }
 }
 
 impl AsRef<[u8]> for Storage {

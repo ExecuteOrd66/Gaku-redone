@@ -4,17 +4,27 @@ import android.content.Context
 import android.graphics.Path
 import android.util.Log
 import android.util.LruCache
-import app.gaku.dictionary.AssetStamp
+import io.gaku.nativebridge.GakuNative
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.RandomAccessFile
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.util.zip.Inflater
 
 /**
  * KanjiVG stroke-order data (© Ulrich Apel and contributors, CC BY-SA 3.0, https://kanjivg.tagaini.net).
- * The bundled asset is built by tools/build_kanjivg.py. It is extracted once per APK build to app storage (assets are
- * compressed, so no openFd) and read by random access; parsed glyphs are cached. Call [get] off the main thread.
+ *
+ * The bundled uncompressed asset (`assets/kanjivg/kanjivg.bin`, built by `tools/build_kanjivg.py`) is
+ * zero-copy `mmap`-ed directly from the APK via [android.content.res.AssetManager.openFd] (0 bytes
+ * extracted to app storage). Supports both:
+ * - **KVG2**: Zstd-19 compressed 16 KB frames with a trained SVG-path dictionary, decompressed via
+ *   [GakuNative.nativeZstdDecompress] and cached in a 16-slot LRU frame cache (with a host JVM
+ *   `zstd` fallback when native libraries are unavailable in unit tests).
+ * - **KVG1**: legacy per-glyph raw-DEFLATE format.
+ *
+ * Parsed glyphs are cached in memory; call [get] off the main thread.
  */
 object KanjiVg {
     class Stroke(val d: String, val path: Path, val numX: Float, val numY: Float, val startX: Float, val startY: Float)
@@ -24,9 +34,29 @@ object KanjiVg {
     private const val ASSET = "kanjivg/kanjivg.bin"
     private const val TAG = "KanjiVg"
 
-    private var file: RandomAccessFile? = null
-    private var index: ByteBuffer? = null
+    private const val FORMAT_NONE = 0
+    private const val FORMAT_KVG1 = 1
+    private const val FORMAT_KVG2 = 2
+
+    private const val KVG2_HEADER_SIZE = 32
+    private const val KVG2_GLYPH_STRIDE = 12
+    private const val KVG2_FRAME_STRIDE = 12
+    private const val KVG1_GLYPH_STRIDE = 12
+
+    private var dataBuf: ByteBuffer? = null
+    private var format = FORMAT_NONE
     private var count = 0
+
+    // KVG2 header offsets & dictionary
+    private var frameCount = 0
+    private var indexOff = 0
+    private var frameDirOff = 0
+    private var poolOff = 0
+    private var dictBytes: ByteArray? = null
+    @Volatile
+    private var hostDictTmpFile: File? = null
+
+    private val frameCache = LruCache<Int, ByteArray>(16)
     private val cache = LruCache<Int, Glyph>(64)
     private val missing = HashSet<Int>()
 
@@ -42,45 +72,181 @@ object KanjiVg {
     }
 
     private fun open(ctx: Context) {
-        if (file != null) return
-        val dir = File(ctx.noBackupFilesDir, "kanjivg").apply { mkdirs() }
-        val bin = File(dir, "kanjivg.bin"); val stamp = File(dir, "stamp")
-        val want = AssetStamp.of(ctx)
-        if (!bin.exists() || !stamp.exists() || stamp.readText() != want) {
-            val tmp = File(dir, "kanjivg.tmp")
-            ctx.assets.open(ASSET).use { i -> tmp.outputStream().use { o -> i.copyTo(o, 64 * 1024) } }
-            if (!tmp.renameTo(bin)) { bin.delete(); tmp.renameTo(bin) }
-            stamp.writeText(want)
+        if (dataBuf != null) return
+        // Reclaim legacy 3.4 MiB extracted kanjivg directory from older installs
+        runCatching {
+            val legacyDir = File(ctx.noBackupFilesDir, "kanjivg")
+            if (legacyDir.isDirectory) legacyDir.deleteRecursively()
         }
-        val raf = RandomAccessFile(bin, "r")
-        val head = ByteArray(8); raf.readFully(head)
-        require(String(head, 0, 4) == "KVG1") { "bad kanjivg asset" }
-        count = ByteBuffer.wrap(head, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
-        val idx = ByteArray(count * 12); raf.readFully(idx)
-        index = ByteBuffer.wrap(idx).order(ByteOrder.LITTLE_ENDIAN)
-        file = raf
+        val buf = mapAssetZeroCopy(ctx) ?: readAssetInMemory(ctx)
+        initFromBuffer(buf)
+    }
+
+    private fun mapAssetZeroCopy(ctx: Context): ByteBuffer? = runCatching {
+        ctx.assets.openFd(ASSET).use { afd ->
+            FileInputStream(afd.fileDescriptor).use { fis ->
+                fis.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.length)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+            }
+        }
+    }.getOrNull()
+
+    private fun readAssetInMemory(ctx: Context): ByteBuffer {
+        val bytes = ctx.assets.open(ASSET).use { it.readBytes() }
+        return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    }
+
+    private fun initFromBuffer(buf: ByteBuffer) {
+        require(buf.capacity() >= 8) { "kanjivg asset too small: ${buf.capacity()}" }
+        val le = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val m0 = le.get(0).toInt().toChar()
+        val m1 = le.get(1).toInt().toChar()
+        val m2 = le.get(2).toInt().toChar()
+        val m3 = le.get(3).toInt().toChar()
+        val magic = charArrayOf(m0, m1, m2, m3).concatToString()
+        when (magic) {
+            "KVG2" -> {
+                require(le.capacity() >= KVG2_HEADER_SIZE) { "truncated KVG2 header" }
+                count = le.getInt(4)
+                frameCount = le.getInt(8)
+                val dictOff = le.getInt(12)
+                val dictLen = le.getInt(16)
+                indexOff = le.getInt(20)
+                frameDirOff = le.getInt(24)
+                poolOff = le.getInt(28)
+                dictBytes = if (dictLen > 0) readSlice(le, dictOff, dictLen) else null
+                format = FORMAT_KVG2
+                dataBuf = le
+            }
+            "KVG1" -> {
+                count = le.getInt(4)
+                indexOff = 8
+                format = FORMAT_KVG1
+                dataBuf = le
+            }
+            else -> throw IllegalArgumentException("bad kanjivg asset magic: $magic")
+        }
+    }
+
+    private fun readSlice(buf: ByteBuffer, offset: Int, length: Int): ByteArray {
+        val out = ByteArray(length)
+        val dup = buf.duplicate()
+        dup.position(offset)
+        dup.get(out, 0, length)
+        return out
     }
 
     private fun load(ctx: Context, cp: Int): Glyph? {
         open(ctx)
-        val idx = index!!
-        var lo = 0; var hi = count - 1; var at = -1
+        val text = when (format) {
+            FORMAT_KVG2 -> loadKvg2Text(cp)
+            FORMAT_KVG1 -> loadKvg1Text(cp)
+            else -> null
+        } ?: return null
+        return parseGlyph(cp, text)
+    }
+
+    private fun loadKvg2Text(cp: Int): String? {
+        val buf = dataBuf ?: return null
+        var lo = 0
+        var hi = count - 1
+        var at = -1
         while (lo <= hi) {
             val mid = (lo + hi) ushr 1
-            val v = idx.getInt(mid * 12)
+            val v = buf.getInt(indexOff + mid * KVG2_GLYPH_STRIDE)
             if (v < cp) lo = mid + 1 else if (v > cp) hi = mid - 1 else { at = mid; break }
         }
         if (at < 0) return null
-        val off = idx.getInt(at * 12 + 4).toLong(); val len = idx.getInt(at * 12 + 8)
-        val raw = ByteArray(len)
-        file!!.apply { seek(off); readFully(raw) }
+        val base = indexOff + at * KVG2_GLYPH_STRIDE
+        val frameId = buf.getShort(base + 4).toInt() and 0xFFFF
+        val inFrameOff = buf.getShort(base + 6).toInt() and 0xFFFF
+        val rawLen = buf.getShort(base + 8).toInt() and 0xFFFF
+        if (frameId >= frameCount) return null
+
+        val frame = getOrDecodeKvg2Frame(buf, frameId) ?: return null
+        if (inFrameOff + rawLen > frame.size) return null
+        return String(frame, inFrameOff, rawLen, Charsets.UTF_8)
+    }
+
+    private fun getOrDecodeKvg2Frame(buf: ByteBuffer, frameId: Int): ByteArray? {
+        frameCache.get(frameId)?.let { return it }
+        val fBase = frameDirOff + frameId * KVG2_FRAME_STRIDE
+        val compOff = buf.getInt(fBase)
+        val compLen = buf.getInt(fBase + 4)
+        val rawLen = buf.getInt(fBase + 8)
+        val comp = readSlice(buf, poolOff + compOff, compLen)
+        val decoded = decompressZstd(comp, dictBytes, rawLen) ?: return null
+        frameCache.put(frameId, decoded)
+        return decoded
+    }
+
+    private fun decompressZstd(comp: ByteArray, dict: ByteArray?, rawLen: Int): ByteArray? {
+        if (GakuNative.isLoaded) {
+            GakuNative.nativeZstdDecompress(comp, dict, rawLen)?.let { return it }
+        }
+        return decompressZstdJvmFallback(comp, dict)
+    }
+
+    /**
+     * Pure-JVM / host unit-test fallback (e.g. Robolectric) when `libgaku_native.so` is not loaded.
+     * Never reached on Android devices where `libgaku_native.so` is always bundled.
+     */
+    private fun decompressZstdJvmFallback(comp: ByteArray, dict: ByteArray?): ByteArray? = runCatching {
+        val cmd = ArrayList<String>(6).apply {
+            add("zstd")
+            add("-d")
+            add("--stdout")
+            add("-q")
+            if (dict != null && dict.isNotEmpty()) {
+                val df = hostDictTmpFile?.takeIf { it.isFile } ?: File.createTempFile("kvg2_", ".dict").also {
+                    it.deleteOnExit()
+                    it.writeBytes(dict)
+                    hostDictTmpFile = it
+                }
+                add("-D")
+                add(df.absolutePath)
+            }
+        }
+        val proc = ProcessBuilder(cmd).start()
+        proc.outputStream.use { it.write(comp) }
+        val out = proc.inputStream.use { it.readBytes() }
+        val code = proc.waitFor()
+        if (code == 0) out else null
+    }.getOrNull()
+
+    private fun loadKvg1Text(cp: Int): String? {
+        val buf = dataBuf ?: return null
+        var lo = 0
+        var hi = count - 1
+        var at = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val v = buf.getInt(indexOff + mid * KVG1_GLYPH_STRIDE)
+            if (v < cp) lo = mid + 1 else if (v > cp) hi = mid - 1 else { at = mid; break }
+        }
+        if (at < 0) return null
+        val base = indexOff + at * KVG1_GLYPH_STRIDE
+        val off = buf.getInt(base + 4)
+        val len = buf.getInt(base + 8)
+        val raw = readSlice(buf, off, len)
         val inf = Inflater(true)
-        val out = java.io.ByteArrayOutputStream(len * 4)
+        val out = ByteArrayOutputStream(len * 4)
         try {
-            inf.setInput(raw); val buf = ByteArray(4096)
-            while (!inf.finished()) { val n = inf.inflate(buf); if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break; out.write(buf, 0, n) }
-        } finally { inf.end() }
-        val strokes = out.toString("UTF-8").split('\n').mapNotNull { ln ->
+            inf.setInput(raw)
+            val tmp = ByteArray(4096)
+            while (!inf.finished()) {
+                val n = inf.inflate(tmp)
+                if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break
+                out.write(tmp, 0, n)
+            }
+        } finally {
+            inf.end()
+        }
+        return out.toString("UTF-8")
+    }
+
+    private fun parseGlyph(cp: Int, text: String): Glyph {
+        val strokes = text.split('\n').mapNotNull { ln ->
             val bar = ln.indexOf('|'); if (bar < 0) return@mapNotNull null
             val (nx, ny) = ln.substring(0, bar).split(',').map { it.toFloat() }
             val d = ln.substring(bar + 1)

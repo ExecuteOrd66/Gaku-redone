@@ -8,8 +8,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-/g/dev/android-sdk}/ndk/27.2.12479018}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-/opt/android-sdk}/ndk/27.2.12479018}"
+export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 ${RUSTFLAGS:-}"
 cd "$ROOT/native/sudachi-jni"
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 28 -o "$ROOT/core/dictionary/src/main/jniLibs" \
   build --release --lib -j "${JOBS:-4}"
-ls -l "$ROOT"/core/dictionary/src/main/jniLibs/*/libgaku_sudachi.so
+ls -lh "$ROOT"/core/dictionary/src/main/jniLibs/*/libgaku_sudachi.so

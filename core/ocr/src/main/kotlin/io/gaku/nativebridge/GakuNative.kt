@@ -316,6 +316,11 @@ object GakuNative {
     @JvmStatic
     external fun nativeJpLexDecode(jplex: ByteArray): String
 
+    // ----------------------------------------------------------------------------------------- Zstd Decompression
+
+    @JvmStatic
+    external fun nativeZstdDecompress(src: ByteArray, dict: ByteArray?, maxOutLen: Int): ByteArray?
+
     // ----------------------------------------------------------------------------------------- Hardware Capability Probe
 
     @JvmStatic

@@ -16,7 +16,6 @@
 
 use crate::dic::grammar::Grammar;
 use crate::error::{SudachiError, SudachiResult};
-use itertools::Itertools;
 use serde::Deserialize;
 use std::fmt::Display;
 
@@ -50,7 +49,7 @@ impl UserPosSupport for &mut Grammar<'_> {
             UserPosMode::Allow => self.register_pos(pos),
             UserPosMode::Forbid => Err(SudachiError::InvalidPartOfSpeech(format!(
                 "POS {} was not in the dictionary, user-defined POS are forbidden",
-                pos.iter().join(",")
+                pos.iter().map(|s| s.as_ref()).collect::<Vec<_>>().join(",")
             ))),
         }
     }

@@ -183,14 +183,7 @@ impl LexiconSet<'_> {
             .lexicons
             .get(dict_id.as_raw() as usize)
             .ok_or(SudachiError::InvalidWordId(id))?;
-        let word_info_data = lexicon.get_word_info(id.entry(), subset)?.resolve(
-            dict_id,
-            self.num_system_pos,
-            &self.pos_offsets,
-            subset,
-        );
-
-        Ok(WordInfo::new(word_info_data, id))
+        lexicon.get_resolved_word_info(id, self.num_system_pos, &self.pos_offsets, subset)
     }
 
     /// Returns word_param for given word_id

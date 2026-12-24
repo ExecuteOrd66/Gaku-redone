@@ -14,7 +14,6 @@
  *  limitations under the License.
  */
 
-use libloading::{Library, Symbol};
 use serde_json::Value;
 
 use crate::config::{Config, ConfigError};
@@ -22,10 +21,8 @@ use crate::dic::grammar::Grammar;
 use crate::error::{SudachiError, SudachiResult};
 use crate::plugin::PluginError;
 
-/// Holds loaded plugins, whether they are bundled
-/// or loaded from DSOs
+/// Holds loaded bundled plugins
 pub struct PluginContainer<T: PluginCategory + ?Sized> {
-    libraries: Vec<Library>,
     plugins: Vec<<T as PluginCategory>::BoxType>,
 }
 
@@ -38,64 +35,10 @@ impl<T: PluginCategory + ?Sized> PluginContainer<T> {
     }
 }
 
-impl<T: PluginCategory + ?Sized> Drop for PluginContainer<T> {
-    fn drop(&mut self) {
-        self.plugins.clear();
-        self.libraries.clear();
-    }
-}
-
 struct PluginLoader<'a, 'b, T: PluginCategory + ?Sized> {
     cfg: &'a Config,
     grammar: &'a mut Grammar<'b>,
-    libraries: Vec<Library>,
     plugins: Vec<<T as PluginCategory>::BoxType>,
-}
-
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "android"))] // GAKU PATCH: android
-fn make_system_specific_name(s: &str) -> Option<String> {
-    Some(format!("lib{}.so", s))
-}
-
-#[cfg(target_os = "windows")]
-fn make_system_specific_name(s: &str) -> Option<String> {
-    Some(format!("{}.dll", s))
-}
-
-#[cfg(target_os = "macos")]
-fn make_system_specific_name(s: &str) -> Option<String> {
-    Some(format!("lib{}.dylib", s))
-}
-
-#[cfg(any(
-    target_os = "ios",
-    target_os = "tvos",
-    target_os = "watchos",
-    target_os = "visionos"
-))]
-// Apple embedded platforms do not support dynamic library loading (DSO plugins)
-// due to platform security restrictions. Returning None here
-// effectively disables loading plugins from DSOs, while still allowing
-// plugins bundled with the application/binary to work as expected.
-fn make_system_specific_name(_s: &str) -> Option<String> {
-    None
-}
-
-fn system_specific_name(s: &str) -> Option<String> {
-    if s.contains('.') {
-        None
-    } else {
-        let p = std::path::Path::new(s);
-        let fname = p
-            .file_name()
-            .and_then(|np| np.to_str())
-            .and_then(make_system_specific_name);
-        let parent = p.parent().and_then(|np| np.to_str());
-        match (parent, fname) {
-            (Some(p), Some(c)) => Some(format!("{}/{}", p, c)),
-            _ => None,
-        }
-    }
 }
 
 impl<'a, 'b, T: PluginCategory + ?Sized> PluginLoader<'a, 'b, T> {
@@ -103,7 +46,6 @@ impl<'a, 'b, T: PluginCategory + ?Sized> PluginLoader<'a, 'b, T> {
         PluginLoader {
             cfg: config,
             grammar,
-            libraries: Vec::new(),
             plugins: Vec::new(),
         }
     }
@@ -119,78 +61,30 @@ impl<'a, 'b, T: PluginCategory + ?Sized> PluginLoader<'a, 'b, T> {
 
     pub fn freeze(self) -> PluginContainer<T> {
         PluginContainer {
-            libraries: self.libraries,
             plugins: self.plugins,
         }
     }
 
     fn load_plugin(&mut self, name: &str, plugin_cfg: &Value) -> SudachiResult<()> {
         let mut plugin =
-            // Try to load bundled plugin first, if its name looks like it
             if let Some(stripped_name) = name.strip_prefix("com.worksap.nlp.sudachi.") {
                 if let Some(p) = <T as PluginCategory>::bundled_impl(stripped_name) {
                     p
                 } else {
                     return Err(SudachiError::ConfigError(ConfigError::InvalidFormat(
-                        format!("Failed to lookup bundled plugin: {}", name)
-                    )))
+                        format!("Failed to lookup bundled plugin: {}", name),
+                    )));
                 }
-            // Otherwise treat name as DSO
             } else {
-                let candidates = self.resolve_dso_names(name);
-                self.load_plugin_from_dso(&candidates)?
+                return Err(SudachiError::PluginError(PluginError::InvalidDataFormat(
+                    format!("External DSO plugins disabled: {}", name),
+                )));
             };
 
         <T as PluginCategory>::do_setup(&mut plugin, plugin_cfg, self.cfg, self.grammar)
             .map_err(|e| e.with_context(format!("plugin {} setup", name)))?;
         self.plugins.push(plugin);
         Ok(())
-    }
-
-    fn resolve_dso_names(&self, name: &str) -> Vec<String> {
-        let mut resolved = self.cfg.resolve_paths(name.to_owned());
-
-        if let Some(sysname) = system_specific_name(name) {
-            let resolved_sys = self.cfg.resolve_paths(sysname);
-            resolved.extend(resolved_sys);
-        }
-
-        resolved
-    }
-
-    fn try_load_library_from(candidates: &[String]) -> SudachiResult<(Library, &str)> {
-        if candidates.is_empty() {
-            return Err(SudachiError::PluginError(PluginError::InvalidDataFormat(
-                "No candidates to load library".to_owned(),
-            )));
-        }
-
-        let mut last_error = libloading::Error::IncompatibleSize;
-        for p in candidates.iter() {
-            match unsafe { Library::new(p.as_str()) } {
-                Ok(lib) => return Ok((lib, p.as_str())),
-                Err(e) => last_error = e,
-            }
-        }
-        Err(SudachiError::PluginError(PluginError::Libloading {
-            source: last_error,
-            message: format!("failed to load library from: {:?}", candidates),
-        }))
-    }
-
-    fn load_plugin_from_dso(
-        &mut self,
-        candidates: &[String],
-    ) -> SudachiResult<<T as PluginCategory>::BoxType> {
-        let (lib, path) = Self::try_load_library_from(candidates)?;
-        let load_fn: Symbol<fn() -> SudachiResult<<T as PluginCategory>::BoxType>> =
-            unsafe { lib.get(b"load_plugin") }.map_err(|e| PluginError::Libloading {
-                source: e,
-                message: format!("no load_plugin symbol in {}", path),
-            })?;
-        let plugin = load_fn();
-        self.libraries.push(lib);
-        plugin
     }
 }
 

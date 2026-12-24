@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-use libloading::Error as LLError;
 use thiserror::Error;
 
 use crate::config::Config;
@@ -40,9 +39,6 @@ pub enum PluginError {
     #[error("IO Error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Libloading Error: {message} ; {source}")]
-    Libloading { source: LLError, message: String },
-
     #[error("Serde error: {0}")]
     SerdeError(#[from] serde_json::Error),
 
@@ -51,15 +47,6 @@ pub enum PluginError {
 
     #[error("Invalid data format at line {line}: {message}")]
     InvalidDataFormatWithLine { line: usize, message: String },
-}
-
-impl From<LLError> for PluginError {
-    fn from(e: LLError) -> Self {
-        PluginError::Libloading {
-            source: e,
-            message: String::new(),
-        }
-    }
 }
 
 pub(crate) struct Plugins {

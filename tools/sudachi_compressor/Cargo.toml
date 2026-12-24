@@ -1,0 +1,19 @@
+[package]
+name = "sudachi-compressor"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Compiles Sudachi system_small.dic into compact zero-copy GSD1 system_compact.gsd + parity & latency benchmark"
+
+[workspace]
+
+[dependencies]
+sudachi = { path = "../../native/sudachi-jni/vendor/sudachi" }
+gaku_sudachi = { package = "sudachi-jni", path = "../../native/sudachi-jni" }
+yada = "0.5"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

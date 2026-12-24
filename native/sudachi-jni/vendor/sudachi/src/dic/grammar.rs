@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-use itertools::Itertools;
 use std::ops::Index;
 
 use crate::dic::binary_loader::BinaryGrammar;
@@ -127,7 +126,7 @@ impl<'a> Grammar<'a> {
         S: AsRef<str> + ToString,
     {
         if pos.len() != POS_DEPTH {
-            let pos_string = pos.iter().map(|x| x.as_ref()).join(",");
+            let pos_string = pos.iter().map(|x| x.as_ref()).collect::<Vec<_>>().join(",");
             return Err(SudachiError::InvalidPartOfSpeech(pos_string));
         }
         match self.get_part_of_speech_id(pos) {

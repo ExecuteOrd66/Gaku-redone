@@ -9,8 +9,17 @@ internal object SudachiNative {
         t.message ?: t.javaClass.simpleName
     }
 
-    /** Opens the system dictionary; throws IllegalStateException on failure. */
+    /** Opens a system dictionary file on disk (stock .dic or compact .gsd); throws IllegalStateException on failure. */
     @JvmStatic external fun open(configPath: String?, resourceDir: String?, dicPath: String): Long
+
+    /** Zero-copy mmap of a dictionary directly from an open file descriptor (e.g. APK AssetFileDescriptor). */
+    @JvmStatic external fun openFd(
+        configPath: String?,
+        resourceDir: String?,
+        fd: Int,
+        offset: Long,
+        length: Long,
+    ): Long
 
     /**
      * Tokenizes [text] in Sudachi [mode] ('A'/'B'/'C'); [merged] applies the Jiten-style merge rules.

@@ -142,6 +142,21 @@ impl<'a> Trie<'a> {
         4 * self.array.len()
     }
 
+    #[inline(always)]
+    pub(crate) fn root_pos(&self) -> usize {
+        Trie::offset(self.get(0) as usize)
+    }
+
+    /// Step one byte in the double-array trie. Returns None if dead, Some(None) if continue, Some(Some(val)) if leaf match.
+    #[inline(always)]
+    pub(crate) fn step_byte(&self, k: u8, node_pos: &mut usize) -> Option<Option<u32>> {
+        match step_once(&self.array, k, node_pos) {
+            Step::Dead => None,
+            Step::Continue => Some(None),
+            Step::Match { value } => Some(Some(value)),
+        }
+    }
+
     #[inline]
     pub fn common_prefix_iterator<'b>(&'a self, input: &'b [u8], offset: usize) -> TrieEntryIter<'b>
     where

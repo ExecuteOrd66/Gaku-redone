@@ -168,7 +168,7 @@ class Settings(context: Context) : SrsSettings {
 
     // Parsing / SRS
     override val parserBackend get() = str("parser_backend", "offline")
-    /** "sudachi" (used when its dictionary is installed) or "builtin" (greedy JMdict matcher). */
+    /** "sudachi" (default: bundled zero-copy GSD1 compact dictionary, or full downloaded dict) or "builtin" (DP matcher). */
     val offlineTokenizer get() = str("offline_tokenizer", "sudachi")
     val definitionLanguage get() = str("definition_language", "en")
     override val jitenUrl get() = str("jiten_api_url", "https://api.jiten.moe/api")

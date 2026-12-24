@@ -286,4 +286,17 @@ impl Description {
     pub fn num_indexed_entries(&self) -> u32 {
         self.num_indexed_entries
     }
+
+    pub fn new_gsd1(num_indexed_entries: u32, num_total_entries: u32) -> Self {
+        Self {
+            creation_time: Duration::from_secs(0),
+            comment: "GSD1 compact system dictionary".to_owned(),
+            signature: "GSD1".to_owned(),
+            reference: String::new(),
+            blocks: Vec::new(),
+            flags: 0,
+            num_total_entries,
+            num_indexed_entries,
+        }
+    }
 }

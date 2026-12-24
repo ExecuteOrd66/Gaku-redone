@@ -11,6 +11,7 @@
 #include "gaku_native/kirin_probe.h"
 #include "gaku_native/ocr_postproc.h"
 #include "gaku_native/ocr_preproc.h"
+#include "zstd.h"
 
 namespace {
 
@@ -772,7 +773,72 @@ Java_io_gaku_nativebridge_GakuNative_nativeJpLexDecode(
 }
 
 // =================================================================================================
-// 5. Huawei Kirin & ARM64 Hardware Capability Probe
+// 5. Generic Zstd Decompression (vendored zstd.c, used by KVG2 KanjiVG & compressed assets)
+// =================================================================================================
+
+JNIEXPORT jbyteArray JNICALL
+Java_io_gaku_nativebridge_GakuNative_nativeZstdDecompress(
+    JNIEnv* env, jclass /*cls*/,
+    jbyteArray jsrc, jbyteArray jdict, jint maxOutLen) {
+    if (!jsrc) return nullptr;
+    const jsize srcLen = env->GetArrayLength(jsrc);
+    if (srcLen <= 0) return nullptr;
+
+    std::vector<uint8_t> src(static_cast<size_t>(srcLen));
+    env->GetByteArrayRegion(jsrc, 0, srcLen, reinterpret_cast<jbyte*>(src.data()));
+
+    std::vector<uint8_t> dict;
+    if (jdict) {
+        const jsize dictLen = env->GetArrayLength(jdict);
+        if (dictLen > 0) {
+            dict.resize(static_cast<size_t>(dictLen));
+            env->GetByteArrayRegion(jdict, 0, dictLen, reinterpret_cast<jbyte*>(dict.data()));
+        }
+    }
+
+    constexpr size_t kMaxSafeOut = 64ULL * 1024ULL * 1024ULL;
+    const unsigned long long frameSize = ZSTD_getFrameContentSize(src.data(), src.size());
+    size_t outCap = 0;
+    if (maxOutLen > 0) {
+        outCap = static_cast<size_t>(maxOutLen);
+        if (frameSize != ZSTD_CONTENTSIZE_UNKNOWN && frameSize != ZSTD_CONTENTSIZE_ERROR) {
+            if (frameSize > static_cast<unsigned long long>(outCap)) return nullptr;
+            outCap = static_cast<size_t>(frameSize);
+        }
+    } else if (frameSize != ZSTD_CONTENTSIZE_UNKNOWN && frameSize != ZSTD_CONTENTSIZE_ERROR) {
+        outCap = static_cast<size_t>(frameSize);
+    } else {
+        return nullptr;
+    }
+
+    if (outCap == 0) {
+        return env->NewByteArray(0);
+    }
+    if (outCap > kMaxSafeOut) return nullptr;
+
+    std::vector<uint8_t> out(outCap);
+    ZSTD_DCtx* dctx = ZSTD_createDCtx();
+    if (!dctx) return nullptr;
+
+    const size_t decoded = !dict.empty()
+        ? ZSTD_decompress_usingDict(
+            dctx, out.data(), out.size(), src.data(), src.size(), dict.data(), dict.size())
+        : ZSTD_decompressDCtx(
+            dctx, out.data(), out.size(), src.data(), src.size());
+    ZSTD_freeDCtx(dctx);
+
+    if (ZSTD_isError(decoded)) return nullptr;
+
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(decoded));
+    if (arr && decoded > 0) {
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(decoded),
+                                reinterpret_cast<const jbyte*>(out.data()));
+    }
+    return arr;
+}
+
+// =================================================================================================
+// 6. Huawei Kirin & ARM64 Hardware Capability Probe
 // =================================================================================================
 
 JNIEXPORT jstring JNICALL

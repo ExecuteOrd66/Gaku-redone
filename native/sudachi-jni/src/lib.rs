@@ -51,10 +51,31 @@ pub struct Engine {
 
 impl Engine {
     /// `config`: sudachi.json (optional), `resources`: dir holding char.def/unk.def/rewrite.def (optional; embedded
-    /// copies are the fallback), `dic`: system_*.dic.
+    /// copies are the fallback), `dic`: system_*.dic or system_compact.gsd.
     pub fn open(config: Option<PathBuf>, resources: Option<PathBuf>, dic: PathBuf) -> Result<Engine, String> {
         let cfg = Config::new(config, resources, Some(dic)).map_err(|e| format!("config: {e}"))?;
         let dict = JapaneseDictionary::from_cfg(&cfg).map_err(|e| format!("dictionary: {e}"))?;
+        Ok(Engine { dict: Arc::new(dict) })
+    }
+
+    /// Zero-copy mmap of a sub-range `[offset..offset+length]` of an open file descriptor (e.g. Android AssetFileDescriptor).
+    /// Supports both GSD1 compact dictionaries and stock Sudachi `.dic` files with 0 bytes extracted to disk.
+    #[cfg(unix)]
+    pub fn open_fd(
+        config: Option<PathBuf>,
+        resources: Option<PathBuf>,
+        fd: i32,
+        offset: u64,
+        length: usize,
+    ) -> Result<Engine, String> {
+        if fd < 0 || length == 0 {
+            return Err(format!("invalid fd={fd} or length={length}"));
+        }
+        let cfg = Config::new(config, resources, None).map_err(|e| format!("config: {e}"))?;
+        let storage = unsafe { sudachi::dic::storage::Storage::from_raw_fd_range(fd, offset, length) }
+            .map_err(|e| format!("mmap fd: {e}"))?;
+        let data = sudachi::dic::storage::SudachiDicData::new(storage);
+        let dict = JapaneseDictionary::from_cfg_storage(&cfg, data).map_err(|e| format!("dictionary: {e}"))?;
         Ok(Engine { dict: Arc::new(dict) })
     }
 
@@ -122,5 +143,5 @@ pub fn encode(tokens: &[Token]) -> String {
     s
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "linux"))]
 mod jni_bridge;

@@ -70,6 +70,19 @@ impl StringsCache {
         }
     }
 
+    pub fn new_with_headword_reading(headword: String, reading: String) -> Self {
+        let hw = OnceLock::new();
+        let _ = hw.set(headword);
+        let rd = OnceLock::new();
+        let _ = rd.set(reading);
+        StringsCache {
+            headword: hw,
+            reading: rd,
+            normalized_form: OnceLock::new(),
+            dictionary_form: OnceLock::new(),
+        }
+    }
+
     pub fn new_with_single_string(headword: String) -> Self {
         StringsCache::new_with_strings(
             headword.clone(),
@@ -119,20 +132,15 @@ impl StringsCache {
     ) -> &str {
         self.normalized_form.get_or_init(|| {
             let ref_word_id = word_info.normalized_form_word_id();
-            let s = if ref_word_id == word_id {
+            if ref_word_id == word_id {
                 self.headword(resolver, word_info, word_id).to_string()
             } else {
                 let ref_word_info = resolver
                     .lexicon()
                     .get_word_info_subset(ref_word_id, InfoSubset::HEADWORD)
                     .expect("WordInfo must exist for non-OOV word IDs");
-                let strptr = ref_word_info.headword_strptr();
-                resolver
-                    .lexicon()
-                    .get_string(ref_word_id, strptr)
-                    .expect("Normalized form must exist for non-OOV word IDs")
-            };
-            s
+                ref_word_info.headword(resolver).to_string()
+            }
         })
     }
 
@@ -144,20 +152,15 @@ impl StringsCache {
     ) -> &str {
         self.dictionary_form.get_or_init(|| {
             let ref_word_id = word_info.dictionary_form_word_id();
-            let s = if ref_word_id == word_id {
+            if ref_word_id == word_id {
                 self.headword(resolver, word_info, word_id).to_string()
             } else {
                 let ref_word_info = resolver
                     .lexicon()
                     .get_word_info_subset(ref_word_id, InfoSubset::HEADWORD)
                     .expect("WordInfo must exist for non-OOV word IDs");
-                let strptr = ref_word_info.headword_strptr();
-                resolver
-                    .lexicon()
-                    .get_string(ref_word_id, strptr)
-                    .expect("Dictionary form must exist for non-OOV word IDs")
-            };
-            s
+                ref_word_info.headword(resolver).to_string()
+            }
         })
     }
 }

@@ -29,8 +29,6 @@ pub mod dic;
 pub mod error;
 pub mod input_text;
 pub mod plugin;
-pub mod sentence_detector;
-pub mod sentence_splitter;
 pub(crate) mod util;
 
 mod hash;

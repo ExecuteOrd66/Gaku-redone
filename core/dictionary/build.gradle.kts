@@ -7,7 +7,7 @@ android {
     compileSdk = 36
     defaultConfig { minSdk = 28 }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    androidResources { noCompress += listOf("gdict", "bin") }
+    androidResources { noCompress += listOf("gdict", "bin", "gsd") }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true

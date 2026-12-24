@@ -39,10 +39,15 @@ pub mod word_params;
 /// 16th is reserved for marking OOVs.
 pub const MAX_DICTIONARIES: usize = 15;
 
-/// Dictionary lexicon
-///
-/// Contains trie, word_id, word_param, word_info
-pub struct Lexicon<'a> {
+use crate::dic::gsd1::CompactLexicon;
+use crate::dic::word_info::WordInfo;
+
+pub enum Lexicon<'a> {
+    Stock(StockLexicon<'a>),
+    Compact(Box<CompactLexicon<'a>>),
+}
+
+pub struct StockLexicon<'a> {
     lex_id: u8,
 
     trie: Trie<'a>,
@@ -58,7 +63,7 @@ impl<'a> Lexicon<'a> {
     const USER_DICT_COST_PER_MORPH: i32 = -20;
 
     pub fn from_binary(binary_lexicon: BinaryLexicon<'a>) -> Self {
-        Self {
+        Lexicon::Stock(StockLexicon {
             trie: binary_lexicon.trie,
             word_id_table: binary_lexicon.word_id_table,
             word_params: binary_lexicon.word_params,
@@ -66,50 +71,71 @@ impl<'a> Lexicon<'a> {
             strings: binary_lexicon.strings,
             lex_id: u8::MAX,
             num_total_entries: binary_lexicon.num_total_entries,
-        }
+        })
+    }
+
+    pub fn from_compact(compact: CompactLexicon<'a>) -> Self {
+        Lexicon::Compact(Box::new(compact))
     }
 
     /// Returns the number of entries in the lexicon
     pub fn size(&self) -> u32 {
-        self.num_total_entries
-    }
-
-    pub fn entry_ids_in_order(&self) -> Vec<EntryId> {
-        match self.word_infos.entry_ids_in_order(self.num_total_entries) {
-            Some(result) => result,
-            None => {
-                // Fallback to trie-indexed entries for malformed binaries.
-                let mut result: Vec<EntryId> = self.word_id_table.all_entries().collect();
-                result.sort_unstable();
-                result
-            }
+        match self {
+            Lexicon::Stock(s) => s.num_total_entries,
+            Lexicon::Compact(c) => c.num_total,
         }
     }
 
-    pub(crate) fn entry_ids(&self) -> impl Iterator<Item = SudachiResult<EntryId>> + '_ {
-        self.word_infos.entry_ids(self.num_total_entries)
+    pub fn entry_ids_in_order(&self) -> Vec<EntryId> {
+        match self {
+            Lexicon::Stock(s) => match s.word_infos.entry_ids_in_order(s.num_total_entries) {
+                Some(result) => result,
+                None => {
+                    let mut result: Vec<EntryId> = s.word_id_table.all_entries().collect();
+                    result.sort_unstable();
+                    result
+                }
+            },
+            Lexicon::Compact(c) => (0..c.num_total).map(EntryId::new).collect(),
+        }
+    }
+
+    pub(crate) fn entry_ids(&self) -> Box<dyn Iterator<Item = SudachiResult<EntryId>> + '_> {
+        match self {
+            Lexicon::Stock(s) => Box::new(s.word_infos.entry_ids(s.num_total_entries)),
+            Lexicon::Compact(c) => Box::new((0..c.num_total).map(|id| Ok(EntryId::new(id)))),
+        }
     }
 
     pub(crate) fn entry_id_cursor(&self) -> WordInfoEntryIdCursor {
-        WordInfos::entry_id_cursor(self.num_total_entries)
+        WordInfos::entry_id_cursor(self.size())
     }
 
     pub(crate) fn next_entry_id(
         &self,
         cursor: &mut WordInfoEntryIdCursor,
     ) -> SudachiResult<Option<EntryId>> {
-        self.word_infos.next_entry_id(cursor)
+        match self {
+            Lexicon::Stock(s) => s.word_infos.next_entry_id(cursor),
+            Lexicon::Compact(c) => {
+                let done = c.num_total.saturating_sub(cursor.remaining);
+                if done >= c.num_total {
+                    Ok(None)
+                } else {
+                    cursor.remaining -= 1;
+                    Ok(Some(EntryId::new(done)))
+                }
+            }
+        }
     }
 
     /// Assign lexicon id to the current Lexicon
     pub fn set_dic_id(&mut self, id: u8) {
         assert!(id < MAX_DICTIONARIES as u8);
-        self.lex_id = id
-    }
-
-    #[inline]
-    fn word_id(&self, entry_id: u32) -> WordId {
-        WordId::new(self.lex_id, entry_id)
+        match self {
+            Lexicon::Stock(s) => s.lex_id = id,
+            Lexicon::Compact(c) => c.lex_id = id,
+        }
     }
 
     /// Returns an iterator of word_id and end of words that matches given input
@@ -118,22 +144,28 @@ impl<'a> Lexicon<'a> {
         &'a self,
         input: &'a [u8],
         offset: usize,
-    ) -> impl Iterator<Item = LexiconEntry> + 'a {
-        debug_assert!(self.lex_id < MAX_DICTIONARIES as u8);
-        self.trie
-            .common_prefix_iterator(input, offset)
-            .flat_map(move |e| {
-                self.word_id_table
-                    .entries(e.value as usize)
-                    .map(move |eid| LexiconEntry::new(self.word_id(eid.as_raw()), e.end))
-            })
+    ) -> Box<dyn Iterator<Item = LexiconEntry> + 'a> {
+        match self {
+            Lexicon::Stock(s) => {
+                debug_assert!(s.lex_id < MAX_DICTIONARIES as u8);
+                let lex_id = s.lex_id;
+                Box::new(s.trie.common_prefix_iterator(input, offset).flat_map(move |e| {
+                    s.word_id_table
+                        .entries(e.value as usize)
+                        .map(move |eid| LexiconEntry::new(WordId::new(lex_id, eid.as_raw()), e.end))
+                }))
+            }
+            Lexicon::Compact(c) => {
+                let mut results = Vec::new();
+                c.lookup_each(input, offset, |wid, end| {
+                    results.push(LexiconEntry::new(wid, end));
+                });
+                Box::new(results.into_iter())
+            }
+        }
     }
 
     /// Pipelined + prefetched batch form of [`Lexicon::lookup`].
-    ///
-    /// Calls `emit(bucket, entry)` for every match; `bucket` indexes `starts`.
-    /// Within a bucket the order matches [`Lexicon::lookup`], so grouping by
-    /// `bucket` reproduces the scalar result.
     #[inline]
     pub fn lookup_batch<F: FnMut(usize, LexiconEntry)>(
         &self,
@@ -141,13 +173,25 @@ impl<'a> Lexicon<'a> {
         starts: &[usize],
         mut emit: F,
     ) {
-        debug_assert!(self.lex_id < MAX_DICTIONARIES as u8);
-        self.trie
-            .common_prefix_batch(input, starts, |bucket, value, end| {
-                for eid in self.word_id_table.entries(value as usize) {
-                    emit(bucket, LexiconEntry::new(self.word_id(eid.as_raw()), end));
+        match self {
+            Lexicon::Stock(s) => {
+                debug_assert!(s.lex_id < MAX_DICTIONARIES as u8);
+                let lex_id = s.lex_id;
+                s.trie
+                    .common_prefix_batch(input, starts, |bucket, value, end| {
+                        for eid in s.word_id_table.entries(value as usize) {
+                            emit(bucket, LexiconEntry::new(WordId::new(lex_id, eid.as_raw()), end));
+                        }
+                    });
+            }
+            Lexicon::Compact(c) => {
+                for (bucket, &start) in starts.iter().enumerate() {
+                    c.lookup_each(input, start, |wid, end| {
+                        emit(bucket, LexiconEntry::new(wid, end));
+                    });
                 }
-            });
+            }
+        }
     }
 
     /// Returns end offsets of trie prefixes that match given input.
@@ -156,61 +200,107 @@ impl<'a> Lexicon<'a> {
         &'a self,
         input: &'a [u8],
         offset: usize,
-    ) -> impl Iterator<Item = usize> + 'a {
-        self.trie
-            .common_prefix_iterator(input, offset)
-            .map(|entry| entry.end)
+    ) -> Box<dyn Iterator<Item = usize> + 'a> {
+        match self {
+            Lexicon::Stock(s) => Box::new(
+                s.trie
+                    .common_prefix_iterator(input, offset)
+                    .map(|entry| entry.end),
+            ),
+            Lexicon::Compact(c) => Box::new(c.lookup_prefix_ends_vec(input, offset).into_iter()),
+        }
     }
 
-    /// Returns WordInfo for given word_id
-    ///
-    /// WordInfo will contain only fields included in InfoSubset
+    /// Returns WordInfo for given word_id (Stock path)
     pub fn get_word_info(
         &self,
         entry_id: EntryId,
         subset: InfoSubset,
     ) -> SudachiResult<WordInfoRefData> {
-        self.word_infos.get_word_info(entry_id, subset)
+        match self {
+            Lexicon::Stock(s) => s.word_infos.get_word_info(entry_id, subset),
+            Lexicon::Compact(_) => Err(SudachiError::InvalidDataFormat(
+                0,
+                "use get_resolved_word_info for compact lexicon".into(),
+            )),
+        }
+    }
+
+    /// Unified resolved WordInfo lookup supporting both Stock and GSD1 Compact lexicons.
+    pub fn get_resolved_word_info(
+        &self,
+        id: WordId,
+        num_system_pos: usize,
+        pos_offsets: &[usize],
+        subset: InfoSubset,
+    ) -> SudachiResult<WordInfo> {
+        match self {
+            Lexicon::Stock(s) => {
+                let data = s.word_infos.get_word_info(id.entry(), subset)?.resolve(
+                    id.dict(),
+                    num_system_pos,
+                    pos_offsets,
+                    subset,
+                );
+                Ok(WordInfo::new(data, id))
+            }
+            Lexicon::Compact(c) => c.infos.get_word_info(id, subset),
+        }
     }
 
     /// Returns word_param for given word_id.
     /// Params are (left_id, right_id, cost).
     #[inline]
     pub fn get_word_param(&self, entry_id: EntryId) -> (i16, i16, i16) {
-        let params = self.word_params.get_params(entry_id);
-        (params.left_id(), params.right_id(), params.cost())
+        match self {
+            Lexicon::Stock(s) => {
+                let params = s.word_params.get_params(entry_id);
+                (params.left_id(), params.right_id(), params.cost())
+            }
+            Lexicon::Compact(c) => c.params.get_params(entry_id),
+        }
     }
 
     pub fn get_word_param_checked(&self, entry_id: EntryId) -> Option<(i16, i16, i16)> {
-        let params = self.word_params.get_params_checked(entry_id)?;
-        Some((params.left_id(), params.right_id(), params.cost()))
+        match self {
+            Lexicon::Stock(s) => {
+                let params = s.word_params.get_params_checked(entry_id)?;
+                Some((params.left_id(), params.right_id(), params.cost()))
+            }
+            Lexicon::Compact(c) => c.params.get_params_checked(entry_id),
+        }
     }
 
     #[inline]
     pub fn get_string(&self, strptr: strings::StringPointer) -> SudachiResult<String> {
-        self.strings.get_string(strptr)
+        match self {
+            Lexicon::Stock(s) => s.strings.get_string(strptr),
+            Lexicon::Compact(_) => Ok(String::new()),
+        }
     }
 
     /// update word_param cost based on current tokenizer
     pub fn update_cost<D: DictionaryAccess>(&mut self, dict: &D) -> SudachiResult<()> {
+        let Lexicon::Stock(s) = self else {
+            return Ok(());
+        };
         let mut tok = StatefulTokenizer::create(dict, false, Mode::C);
         let mut ms = MorphemeList::empty(dict);
 
-        for entry_id in self.word_id_table.all_entries() {
-            if self.word_params.get_cost(entry_id) != i16::MIN {
+        for entry_id in s.word_id_table.all_entries() {
+            if s.word_params.get_cost(entry_id) != i16::MIN {
                 continue;
             }
-            // headword does not requires resolution
-            let wi = self.get_word_info(entry_id, InfoSubset::HEADWORD)?;
+            let wi = s.word_infos.get_word_info(entry_id, InfoSubset::HEADWORD)?;
             tok.reset()
-                .push_str(self.strings.get_string(wi.headword_strptr())?.as_str());
+                .push_str(s.strings.get_string(wi.headword_strptr())?.as_str());
             tok.do_tokenize()?;
             ms.collect_results(&mut tok)?;
             let internal_cost = ms.get_internal_cost();
             let cost = internal_cost + Lexicon::USER_DICT_COST_PER_MORPH * ms.len() as i32;
             let cost = cmp::min(cost, i16::MAX as i32);
             let cost = cmp::max(cost, i16::MIN as i32);
-            self.word_params.set_cost(entry_id, cost as i16);
+            s.word_params.set_cost(entry_id, cost as i16);
         }
 
         Ok(())

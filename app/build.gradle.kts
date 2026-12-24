@@ -27,8 +27,8 @@ android {
         applicationId = "app.gaku.reader"
         minSdk = 28
         targetSdk = 36
-        versionCode = 200
-        versionName = "3.0.0-alpha1"
+        versionCode = 201
+        versionName = "3.0.0-alpha2"
 
         if (nativeCmakeFile.exists()) {
             externalNativeBuild {
@@ -93,7 +93,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
@@ -115,7 +120,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("tflite", "ms", "gdict", "bin")
+        noCompress += listOf("tflite", "ms", "gdict", "bin", "gsd")
     }
 
     packaging {
@@ -150,7 +155,7 @@ androidComponents {
             if (isHuawei && abi != "arm64-v8a") {
                 output.enabled.set(false)
             }
-            val baseCode = output.versionCode.orNull ?: 200
+            val baseCode = output.versionCode.orNull ?: 201
             val offset = abiCodes[abi] ?: 0
             output.versionCode.set(baseCode * 10 + offset)
         }

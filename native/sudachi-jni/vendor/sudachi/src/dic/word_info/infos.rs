@@ -177,7 +177,7 @@ impl<'a> WordInfos<'a> {
 }
 
 pub(crate) struct WordInfoEntryIdCursor {
-    remaining: u32,
+    pub(crate) remaining: u32,
     offset: usize,
 }
 

@@ -15,7 +15,6 @@
  */
 
 pub mod binary_loader;
-pub mod build;
 pub mod category_type;
 pub mod character_category;
 pub mod connect;
@@ -24,6 +23,7 @@ pub mod dictionary;
 mod dictionary_access;
 pub mod error;
 pub mod grammar;
+pub mod gsd1;
 pub mod header;
 pub mod lexicon;
 pub mod lexicon_set;

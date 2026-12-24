@@ -27,3 +27,4 @@ tools/gdict_compiler/build/
 tools/gdict_compiler/compile_gdict
 native/gaku-native/build*/
 native/sudachi-jni/target/
+tools/sudachi_compressor/target/

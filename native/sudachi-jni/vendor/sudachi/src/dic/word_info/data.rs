@@ -203,6 +203,19 @@ impl WordInfo {
         }
     }
 
+    pub(crate) fn new_with_headword_reading(
+        data: WordInfoData,
+        word_id: WordId,
+        headword: String,
+        reading: String,
+    ) -> Self {
+        WordInfo {
+            data,
+            word_id,
+            strings: StringsCache::new_with_headword_reading(headword, reading),
+        }
+    }
+
     pub fn new_oov(pos_id: u16, index_form_length: i16, word_id: WordId, headword: String) -> Self {
         Self {
             data: WordInfoData::new_oov(pos_id as i16, index_form_length),

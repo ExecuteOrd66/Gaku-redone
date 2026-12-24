@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fmt::Write;
 
 use crate::config::Config;
 use crate::dic::grammar::Grammar;
@@ -35,7 +33,6 @@ mod tests;
 pub struct ProlongedSoundMarkPlugin {
     psm_set: HashSet<char>,
     replace_symbol: String,
-    regex: Option<Regex>,
 }
 
 /// Struct corresponds with raw config json file.
@@ -44,29 +41,6 @@ pub struct ProlongedSoundMarkPlugin {
 struct PluginSettings {
     prolongedSoundMarks: Vec<char>,
     replacementSymbol: Option<String>,
-}
-
-impl ProlongedSoundMarkPlugin {
-    /// Convert prolongation marks to a Regex which will match at least two patterns
-    fn prolongs_as_regex<I: Iterator<Item = char>>(data: I) -> SudachiResult<Regex> {
-        let mut pattern = String::with_capacity(32);
-        pattern.push('[');
-        for symbol in data {
-            match symbol {
-                '-' | '[' | ']' | '^' | '\\' => {
-                    write!(pattern, "\\u{{{:X}}}", symbol as u32).expect("should not happen")
-                }
-                c => pattern.push(c),
-            }
-        }
-        pattern.push_str("]{2,}");
-        match Regex::new(&pattern) {
-            Ok(re) => Ok(re),
-            Err(e) => Err(SudachiError::PluginError(PluginError::InvalidDataFormat(
-                e.to_string(),
-            ))),
-        }
-    }
 }
 
 impl InputTextPlugin for ProlongedSoundMarkPlugin {
@@ -79,12 +53,8 @@ impl InputTextPlugin for ProlongedSoundMarkPlugin {
         let settings: PluginSettings =
             serde_json::from_value(settings.clone()).map_err(PluginError::from)?;
 
-        let psm_set = settings.prolongedSoundMarks.into_iter().collect();
-        let replace_symbol = settings.replacementSymbol;
-
-        self.psm_set = psm_set;
-        self.replace_symbol = replace_symbol.unwrap_or("ー".to_string());
-        self.regex = Some(Self::prolongs_as_regex(self.psm_set.iter().cloned())?);
+        self.psm_set = settings.prolongedSoundMarks.into_iter().collect();
+        self.replace_symbol = settings.replacementSymbol.unwrap_or_else(|| "ー".to_string());
         Ok(())
     }
 
@@ -93,11 +63,34 @@ impl InputTextPlugin for ProlongedSoundMarkPlugin {
         input: &InputBuffer,
         mut edit: InputEditor<'a>,
     ) -> SudachiResult<InputEditor<'a>> {
-        let re = self.regex.as_ref().unwrap();
+        if self.psm_set.is_empty() {
+            return Ok(edit);
+        }
         let data = input.current();
+        let mut run_start: Option<usize> = None;
+        let mut run_count: usize = 0;
 
-        for m in re.find_iter(data) {
-            edit.replace_ref(m.range(), &self.replace_symbol)
+        for (idx, ch) in data.char_indices() {
+            if self.psm_set.contains(&ch) {
+                if run_start.is_none() {
+                    run_start = Some(idx);
+                    run_count = 1;
+                } else {
+                    run_count += 1;
+                }
+            } else {
+                if let Some(start) = run_start.take() {
+                    if run_count >= 2 {
+                        edit.replace_ref(start..idx, &self.replace_symbol);
+                    }
+                    run_count = 0;
+                }
+            }
+        }
+        if let Some(start) = run_start {
+            if run_count >= 2 {
+                edit.replace_ref(start..data.len(), &self.replace_symbol);
+            }
         }
         Ok(edit)
     }

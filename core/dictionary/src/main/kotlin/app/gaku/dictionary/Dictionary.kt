@@ -367,8 +367,9 @@ class Dictionary private constructor(
     // ------------------------------------------------------------------------------------------ segmentation
 
     /**
-     * Offline sentence parser: Sudachi segmentation + Jiten-style merging mapped onto JMdict ([SudachiParser]) when the
-     * Sudachi dictionary is installed and preferred, else the built-in [parseBuiltin]. Any Sudachi failure falls back.
+     * Offline sentence parser: Sudachi segmentation + Jiten-style merging mapped onto JMdict ([SudachiParser]) using the
+     * bundled zero-copy `system_compact.gsd` (or optional downloaded full `system_small.dic`) when [preferSudachi] says
+     * so, else the built-in [parseBuiltin]. Any Sudachi failure falls back transparently.
      */
     fun parse(text: String, status: (String, String) -> WordStatus, maxLen: Int = 12): ParsedText {
         val s = sudachi

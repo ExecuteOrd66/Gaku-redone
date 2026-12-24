@@ -16,19 +16,27 @@
 
 use nom::number::complete::le_i16;
 
+use crate::dic::gsd1::CompactConnMatrix;
 use crate::error::{SudachiError, SudachiResult};
 use crate::util::cow_array::CowArray;
 
-pub struct ConnectionMatrix<'a> {
-    data: CowArray<'a, i16>,
-    num_left: usize,
-    num_right: usize,
+pub enum ConnectionMatrix<'a> {
+    Dense {
+        data: CowArray<'a, i16>,
+        num_left: usize,
+        num_right: usize,
+    },
+    Compact(Box<CompactConnMatrix<'a>>),
 }
 
 impl<'a> ConnectionMatrix<'a> {
     pub fn from_bytes(buf: &'a [u8]) -> SudachiResult<ConnectionMatrix<'a>> {
         let (rest, (num_left, num_right)) = nom::sequence::tuple((le_i16, le_i16))(buf)?;
         Self::from_offset_size(rest, 0, num_left as usize, num_right as usize)
+    }
+
+    pub fn from_compact(compact: CompactConnMatrix<'a>) -> ConnectionMatrix<'a> {
+        ConnectionMatrix::Compact(Box::new(compact))
     }
 
     pub fn from_offset_size(
@@ -43,7 +51,7 @@ impl<'a> ConnectionMatrix<'a> {
             return Err(SudachiError::InvalidDictionaryGrammar.with_context("connection matrix"));
         }
 
-        Ok(ConnectionMatrix {
+        Ok(ConnectionMatrix::Dense {
             data: CowArray::from_bytes(data, offset, size),
             num_left,
             num_right,
@@ -51,60 +59,63 @@ impl<'a> ConnectionMatrix<'a> {
     }
 
     #[inline(always)]
-    fn index(&self, left: u16, right: u16) -> usize {
-        let uleft = left as usize;
-        let uright = right as usize;
-        debug_assert!(
-            uleft < self.num_left,
-            "left id {} is out of range (num_left={})",
-            uleft,
-            self.num_left
-        );
-        debug_assert!(
-            uright < self.num_right,
-            "right id {} is out of range (num_right={})",
-            uright,
-            self.num_right
-        );
-        let index = uright * self.num_left + uleft;
-        debug_assert!(index < self.data.len());
-        index
-    }
-
-    /// Gets the value of the connection matrix
-    ///
-    /// It is performance critical that this function
-    /// 1. Has no branches
-    /// 2. Is inlined to the caller
-    ///
-    /// This is UB if index is out of bounds, but that can't happen
-    /// except in the case if the binary dictionary was tampered with.
-    /// It is OK to make usage of tampered binary dictionaries UB.
-    #[inline(always)]
     pub fn cost(&self, left: u16, right: u16) -> i16 {
-        let index = self.index(left, right);
-        *unsafe { self.data.get_unchecked(index) }
+        match self {
+            ConnectionMatrix::Dense {
+                data,
+                num_left,
+                num_right,
+            } => {
+                let uleft = left as usize;
+                let uright = right as usize;
+                debug_assert!(uleft < *num_left);
+                debug_assert!(uright < *num_right);
+                let index = uright * *num_left + uleft;
+                debug_assert!(index < data.len());
+                *unsafe { data.get_unchecked(index) }
+            }
+            ConnectionMatrix::Compact(c) => c.cost(left, right),
+        }
     }
 
     pub fn update(&mut self, left: u16, right: u16, value: i16) {
-        let index = self.index(left, right);
-        self.data.set(index, value);
+        match self {
+            ConnectionMatrix::Dense {
+                data,
+                num_left,
+                num_right,
+            } => {
+                let uleft = left as usize;
+                let uright = right as usize;
+                debug_assert!(uleft < *num_left);
+                debug_assert!(uright < *num_right);
+                let index = uright * *num_left + uleft;
+                data.set(index, value);
+            }
+            ConnectionMatrix::Compact(c) => c.update(left, right, value),
+        }
     }
 
     /// Returns maximum number of left connection ID
     pub fn num_left(&self) -> usize {
-        self.num_left
+        match self {
+            ConnectionMatrix::Dense { num_left, .. } => *num_left,
+            ConnectionMatrix::Compact(c) => c.num_left(),
+        }
     }
 
     /// Returns maximum number of right connection ID
     pub fn num_right(&self) -> usize {
-        self.num_right
+        match self {
+            ConnectionMatrix::Dense { num_right, .. } => *num_right,
+            ConnectionMatrix::Compact(c) => c.num_right(),
+        }
     }
 }
 
 impl ConnectionMatrix<'static> {
     pub fn empty() -> Self {
-        ConnectionMatrix {
+        ConnectionMatrix::Dense {
             data: CowArray::from_owned(Vec::new()),
             num_left: 0,
             num_right: 0,
