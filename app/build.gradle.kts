@@ -44,7 +44,7 @@ android {
         externalNativeBuild {
             cmake {
                 path = nativeCmakeFile
-                version = "3.31.6"
+                version = if (file("/opt/android-sdk/cmake/3.31.6").exists()) "3.31.6" else "3.22.1"
             }
         }
     }

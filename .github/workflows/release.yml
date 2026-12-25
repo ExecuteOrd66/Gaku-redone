@@ -25,6 +25,11 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Set up Android NDK & CMake
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "cmake;3.22.1" "ndk;27.2.12479018"
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
@@ -42,9 +47,10 @@ jobs:
 
       - name: Upload APKs to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha3' }}
+          name: "Gaku-redone v3.0.0-alpha3 (UX & Architecture Overhaul + Obtainium)"
+          prerelease: true
           files: |
             dist/release-assets/*.apk
             dist/release-assets/SHA256SUMS.txt
