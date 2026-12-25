@@ -237,7 +237,12 @@ class UpdateManagerTest {
         // Nightlies
         assertTrue(updateManager.isVersionNewer("nightly-20261226", "nightly-20261225", 0, 0))
         assertFalse(updateManager.isVersionNewer("nightly-20261224", "nightly-20261225", 0, 0))
-        assertTrue(updateManager.isVersionNewer("nightly-20261226", "3.0.0", 0, 0))
+        // Downgrade protection and incompatible versionCode scales
+        assertFalse(updateManager.isVersionNewer("3.0.0-alpha7", "3.0.0-alpha7", 30007, 206))
+        assertFalse(updateManager.isVersionNewer("3.0.0-alpha6", "3.0.0-alpha7", 30006, 206))
+        assertTrue(updateManager.isVersionNewer("3.0.0-alpha8", "3.0.0-alpha7", 30008, 206))
+        assertTrue(updateManager.isVersionNewer("3.0.0-beta1", "3.0.0-alpha7", 0, 0))
+        assertTrue(updateManager.isVersionNewer("3.0.0-rc1", "3.0.0-beta2", 0, 0))
     }
 
     @Test

@@ -1139,12 +1139,9 @@ class UpdateManager(
         }
     }
 
-    fun isVersionNewer(newVer: String, currentVer: String, newCode: Int, currentCode: Int): Boolean {
-        if (newCode > 0 && currentCode > 0 && newCode != currentCode) {
-            return newCode > currentCode
-        }
-        val cleanNew = newVer.removePrefix("v").trim()
-        val cleanCur = currentVer.removePrefix("v").trim()
+    fun isVersionNewer(newVer: String, currentVer: String, newCode: Int = 0, currentCode: Int = 0): Boolean {
+        val cleanNew = newVer.removePrefix("v").removePrefix("V").trim()
+        val cleanCur = currentVer.removePrefix("v").removePrefix("V").trim()
         if (cleanNew.equals(cleanCur, ignoreCase = true)) return false
 
         // Nightly handling (e.g. nightly-20261225 or nightly-YYYYMMDD-HHMM)
@@ -1159,6 +1156,7 @@ class UpdateManager(
             return cleanNew > cleanCur
         }
         if (isNewNightly && !isCurNightly) return true
+        if (!isNewNightly && isCurNightly) return false
 
         // Core semver comparison: compare core major.minor.patch
         val newParts = cleanNew.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
@@ -1185,6 +1183,19 @@ class UpdateManager(
 
         if (newSuffixType == curSuffixType && newSuffixNum != null && curSuffixNum != null) {
             return newSuffixNum > curSuffixNum
+        }
+
+        val typeRank = mapOf("alpha" to 1, "beta" to 2, "rc" to 3)
+        val newRank = typeRank[newSuffixType] ?: 0
+        val curRank = typeRank[curSuffixType] ?: 0
+        if (newRank != curRank) {
+            return newRank > curRank
+        }
+
+        // Fallback to version codes if on the same scale
+        val sameScale = (newCode < 10000 && currentCode < 10000) || (newCode >= 10000 && currentCode >= 10000)
+        if (sameScale && newCode > 0 && currentCode > 0 && newCode != currentCode) {
+            return newCode > currentCode
         }
 
         return cleanNew > cleanCur
