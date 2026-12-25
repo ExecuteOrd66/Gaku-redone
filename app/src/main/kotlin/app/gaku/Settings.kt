@@ -80,12 +80,39 @@ class Settings(context: Context) : SrsSettings {
     val showFloatingToolbar get() = bool("show_floating_toolbar", true)
     val joyconEnabled get() = bool("joycon_enabled", true)
     val joyconEdge get() = str("joycon_edge", "right")
+    val joyconPinLocked get() = bool("joycon_pin_locked", false)
+    var joyconHintShown: Boolean
+        get() = bool("joycon_hint_shown", false)
+        set(v) = prefs.edit().putBoolean("joycon_hint_shown", v).apply()
     var joyconX: Int
         get() = prefs.getInt("joycon_x", -1)
         set(v) = prefs.edit().putInt("joycon_x", v).apply()
     var joyconY: Int
         get() = prefs.getInt("joycon_y", -1)
         set(v) = prefs.edit().putInt("joycon_y", v).apply()
+    var joyconXPortPct: Float
+        get() = prefs.getFloat("joycon_x_port_pct", -1f)
+        set(v) = prefs.edit().putFloat("joycon_x_port_pct", v).apply()
+    var joyconYPortPct: Float
+        get() = prefs.getFloat("joycon_y_port_pct", -1f)
+        set(v) = prefs.edit().putFloat("joycon_y_port_pct", v).apply()
+    var joyconXLandPct: Float
+        get() = prefs.getFloat("joycon_x_land_pct", -1f)
+        set(v) = prefs.edit().putFloat("joycon_x_land_pct", v).apply()
+    var joyconYLandPct: Float
+        get() = prefs.getFloat("joycon_y_land_pct", -1f)
+        set(v) = prefs.edit().putFloat("joycon_y_land_pct", v).apply()
+
+    fun resetJoyconPosition() {
+        prefs.edit()
+            .putFloat("joycon_x_port_pct", -1f)
+            .putFloat("joycon_y_port_pct", -1f)
+            .putFloat("joycon_x_land_pct", -1f)
+            .putFloat("joycon_y_land_pct", -1f)
+            .putInt("joycon_x", -1)
+            .putInt("joycon_y", -1)
+            .apply()
+    }
     val popupScalePct: Int
         get() = runCatching {
             prefs.getInt("popup_scale_pct", 100)

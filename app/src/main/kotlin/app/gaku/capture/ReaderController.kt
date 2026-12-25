@@ -110,7 +110,10 @@ class ReaderController(
     )
     private val toolbar = OverlayToolbar(ctx, this)
     private val joycon = JoyconBubble(ctx, settings, object : JoyconBubbleCallbacks {
-        override fun onStepLine(delta: Int) = window.stepActiveLine(delta)
+        override fun onStepLine(delta: Int) {
+            window.stepActiveLine(delta)
+            syncJoyconLines()
+        }
         override fun onStepWord(delta: Int) = window.stepActiveWord(delta)
         override fun onLookupFocusedWord() {
             window.getFocusedWord()?.let { onWordTap(it) }
@@ -141,10 +144,13 @@ class ReaderController(
     @Volatile private var cachedInnerRect = Rect()
     @Volatile private var cachedScreenSize = Overlay.screenSize(ctx)
 
-    /** Geometry of the last OCR crop, used to map boxes back to the window. */
+    /** Geometry of the last OCR crop, used to map boxes and raster overlays back to the window. */
     private var cropOrigin = 0 to 0
+    private var cropOriginX = 0f
+    private var cropOriginY = 0f
     private var scale = 1f to 1f
     private var cropViewRect = Rect()
+    private var cropDestRect: RectF? = null
     private var joinMap = IntArray(0)
 
     val isHidden get() = settings.hidden
@@ -155,6 +161,7 @@ class ReaderController(
             if (own) {
                 dismissAll()
                 toolbar.hide()
+                joycon.hide()
                 window.suppressed = true
                 ocr = null
                 parsed = null
@@ -237,14 +244,18 @@ class ReaderController(
         }
     }
 
+    private fun syncJoyconLines() {
+        val lines = window.getLines()
+        joycon.updateLines(lines.size, window.getActiveLinePosition(), window.words.any { it.vertical })
+    }
+
     private fun refreshJoycon() {
         if (!settings.joyconEnabled || settings.hidden || window.suppressed) {
             joycon.hide()
             return
         }
         joycon.show()
-        val lines = window.getLines()
-        joycon.updateLines(lines.size, window.getActiveLinePosition(), window.words.any { it.vertical })
+        syncJoyconLines()
     }
 
     fun setHidden(h: Boolean) {
@@ -308,6 +319,7 @@ class ReaderController(
         window.clearContent()
         dismissAll()
         autoRescan.reset(clearDedup = true)
+        joycon.reclampForScreenChange()
         window.post {
             updateCachedGeometry()
             refreshToolbar()
@@ -434,7 +446,15 @@ class ReaderController(
             if (!fromAutoRescan) window.clearContent()
             window.setCapturing(true)
             toolbar.setTemporarilyHidden(true)
-            val inner = window.innerScreenRect()
+            joycon.setTemporarilyHidden(true)
+            val captureViewRect = Overlay.screenRect(window)
+            val inset = window.borderInset
+            val inner = Rect(
+                captureViewRect.left + inset,
+                captureViewRect.top + inset,
+                captureViewRect.right - inset,
+                captureViewRect.bottom - inset,
+            )
             cachedInnerRect = inner
             cachedScreenSize = Overlay.screenSize(ctx)
             try {
@@ -447,6 +467,7 @@ class ReaderController(
                 }
                 window.setCapturing(false)
                 toolbar.setTemporarilyHidden(false)
+                joycon.setTemporarilyHidden(false)
                 window.setBusy(true)
 
                 val (sw, sh) = cachedScreenSize
@@ -458,8 +479,7 @@ class ReaderController(
                     (inner.right * sx).roundToInt(),
                     (inner.bottom * sy).roundToInt(),
                 )
-                crop.intersect(0, 0, full.width, full.height)
-                if (crop.width() < 8 || crop.height() < 8) {
+                if (!crop.intersect(0, 0, full.width, full.height) || crop.width() < 8 || crop.height() < 8) {
                     if (!fromAutoRescan) toast("Capture box is off-screen")
                     return@launch
                 }
@@ -492,9 +512,19 @@ class ReaderController(
 
                 // Keep a compact copy of the crop for 1-tap Anki mining, Helium multimodal crop, and Session Log
                 storeLastCrop(bmp)
-                cropOrigin = (crop.left / sx).roundToInt() to (crop.top / sy).roundToInt()
+                val nextOriginX = crop.left / sx
+                val nextOriginY = crop.top / sy
+                cropOriginX = nextOriginX
+                cropOriginY = nextOriginY
+                cropOrigin = nextOriginX.roundToInt() to nextOriginY.roundToInt()
                 scale = sx to sy
-                cropViewRect = Overlay.screenRect(window)
+                cropViewRect = captureViewRect
+                cropDestRect = RectF(
+                    nextOriginX - captureViewRect.left,
+                    nextOriginY - captureViewRect.top,
+                    crop.right / sx - captureViewRect.left,
+                    crop.bottom / sy - captureViewRect.top,
+                )
                 ocr = result
                 app.lastOcr = result
                 app.recentLines.record(result.text)
@@ -524,6 +554,7 @@ class ReaderController(
             } finally {
                 window.setCapturing(false)
                 toolbar.setTemporarilyHidden(false)
+                joycon.setTemporarilyHidden(false)
                 window.setBusy(false)
                 // Re-capture post-render baseline AFTER underlines commit so AUTO_MIRROR never self-triggers!
                 delay(70)
@@ -551,6 +582,7 @@ class ReaderController(
         lastCropBitmap = null
         lastCropJpeg = null
         lastFullScreenshotBytes = null
+        cropDestRect = null
     }
 
     private suspend fun reparse() {
@@ -571,7 +603,7 @@ class ReaderController(
     }
 
     private fun localBox(b: app.gaku.model.Box): RectF =
-        CaptureWindow.toLocal(b, cropOrigin.first, cropOrigin.second, cropViewRect, scale.first, scale.second)
+        CaptureWindow.toLocal(b, cropOriginX, cropOriginY, cropViewRect, scale.first, scale.second)
 
     private fun render() {
         val r = ocr ?: return
@@ -633,17 +665,19 @@ class ReaderController(
         }
         val recoloredBmp = if (settings.experimentalRasterPitchRecolor && lastCropBitmap != null && !lastCropBitmap!!.isRecycled) {
             RasterPitchRecolorEngine.generateOverlay(
-                cropBmp = lastCropBitmap!!,
+                cropBitmap = lastCropBitmap!!,
                 words = words,
-                cropOrigin = cropOrigin,
-                cropViewRect = cropViewRect,
-                scale = scale,
+                cropOriginX = cropOriginX,
+                cropOriginY = cropOriginY,
+                cropScaleX = scale.first,
+                cropScaleY = scale.second,
+                windowScreenLeft = cropViewRect.left,
+                windowScreenTop = cropViewRect.top,
             )
         } else null
 
-        window.setContent(words, chars, recoloredBmp, lastCropBitmap)
-        val lines = window.getLines()
-        joycon.updateLines(lines.size, window.getActiveLinePosition(), words.any { it.vertical })
+        window.setContent(words, chars, recoloredBmp, lastCropBitmap, cropDestRect)
+        syncJoyconLines()
     }
 
     private fun sentenceFor(w: ParsedWord): String = contextFor(w)?.sentence.orEmpty().ifBlank { parsed?.text.orEmpty() }
@@ -721,6 +755,10 @@ class ReaderController(
         updatePopupPause()
     }
 
+    override fun onMoveJoycon() {
+        joycon.enterMoveMode()
+    }
+
     private fun speakNow(text: String) {
         app.tts.speakAsync(text, settings.toTtsConfig())
     }
@@ -731,6 +769,7 @@ class ReaderController(
 
     override fun onWordTap(w: OverlayWord) {
         window.setActiveLine(w.lineIndex)
+        syncJoyconLines()
         candidates.hide(); presets.hide(); heliumSheet.hide(); logDrawer.hide()
         // Record lookup count off UI thread so tap->visible latency remains <1ms
         scope.launch(Dispatchers.IO) { runCatching { app.immersion.recordLookup(w.word) } }

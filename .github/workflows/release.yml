@@ -81,7 +81,7 @@ jobs:
 
       - name: Stage Artifacts & Generate Delta Patches
         run: |
-          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}"
+          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha8' }}"
 
           # Fetch previous release APKs for bsdiff delta generation (download last 3 releases)
           PREV_TAGS=$(gh release list -R ${{ github.repository }} --limit 10 --json tagName --jq '[.[].tagName | select(. != "'"$TAG_NAME"'")][0:3] | .[]' || true)
@@ -98,15 +98,18 @@ jobs:
 
           if ls dist/prev-all/*.apk >/dev/null 2>&1; then
             echo "Generating BSDIFF delta patches against previous releases..."
+            BASE_VER_CODE=$(grep -oE 'versionCode[[:space:]]*=[[:space:]]*[0-9]+' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+' || echo 207)
+            MANIFEST_VER_CODE=$((BASE_VER_CODE * 10))
             python3 tools/make_delta_patch.py \
               --old-dir dist/prev-all \
               --new-dir dist/release-assets \
               --out-dir dist/release-assets \
-              --tag "$TAG_NAME"
+              --tag "$TAG_NAME" \
+              --version-code "$MANIFEST_VER_CODE"
           fi
 
           # Stage standalone bspatch CLI binaries and scripts
-          cp dist/bspatch-aarch64 dist/release-assets/bspatch-aarch64 2>/dev/null || true
+          cp tools/bspatch-aarch64 dist/release-assets/bspatch-aarch64 2>/dev/null || true
           cp tools/bspatch.py dist/release-assets/bspatch.py 2>/dev/null || true
 
           cd dist/release-assets
@@ -128,10 +131,10 @@ jobs:
       - name: Upload APKs and Delta Patches to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}
-          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }} (Robust Updater, Chained Deltas, Custom Patch Engine)"
-          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}/RELEASE_NOTES.md
-          prerelease: true
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha8' }}
+          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha8' }} (Locked Joycon, Aligned Oklab Pitch Recoloring)"
+          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha8' }}/RELEASE_NOTES.md
+          prerelease: false
           files: |
             dist/release-assets/*.apk
             dist/release-assets/*.patch
@@ -144,15 +147,16 @@ jobs:
 
       - name: Update dist/update-manifest.json on main
         run: |
-          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}"
+          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha8' }}"
           if [ -f "dist/release-assets/update-manifest.json" ]; then
-            cp dist/release-assets/update-manifest.json dist/update-manifest.json
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git checkout main || git checkout -b main origin/main
+            git fetch origin main --depth=1
+            git checkout -B main origin/main
+            cp dist/release-assets/update-manifest.json dist/update-manifest.json
             git add dist/update-manifest.json
-            git commit -m "chore(updater): update dist/update-manifest.json for ${TAG_NAME} [skip ci]" || true
-            git push origin main || true
+            git diff --cached --quiet || git commit -m "chore(updater): update dist/update-manifest.json for ${TAG_NAME} [skip ci]"
+            git push origin main
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

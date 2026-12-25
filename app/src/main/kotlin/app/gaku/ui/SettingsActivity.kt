@@ -82,6 +82,12 @@ class SettingsActivity : BaseActivity() {
                 true
             }
 
+            // ---- Auto-Rescan & Overlay ----
+            findPreference<ListPreference>("joycon_edge")?.setOnPreferenceChangeListener { _, _ ->
+                app.settings.resetJoyconPosition()
+                true
+            }
+
             // ---- Auto-TTS & Voice ----
             findPreference<ListPreference>("tts_backend")?.setOnPreferenceChangeListener { _, _ ->
                 view?.post { refreshDynamicSummaries() }

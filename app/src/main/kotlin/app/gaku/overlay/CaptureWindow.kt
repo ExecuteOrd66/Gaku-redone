@@ -24,9 +24,12 @@ import app.gaku.model.Kana
 import app.gaku.model.ParsedWord
 import app.gaku.ui.Palette
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Word drawn on the overlay: boxes are in this window's local pixel coordinates. */
 class OverlayWord(
@@ -108,6 +111,10 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
     // Raster text pitch accent recoloring layer
     private var rasterRecolorBitmap: Bitmap? = null
+    private var rasterDestRect: RectF? = null
+    private val rasterFallbackDestRect = RectF()
+    private val bgSampleRect = RectF()
+    private val rasterBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     var backgroundBitmap: Bitmap? = null
 
     private val cursorBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -282,6 +289,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         chars: List<OverlayChar>,
         recolorBmp: Bitmap? = null,
         backgroundBmp: Bitmap? = null,
+        cropDestRect: RectF? = null,
     ) {
         this.words = words
         this.chars = chars
@@ -290,6 +298,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
         this.rasterRecolorBitmap = recolorBmp
         this.backgroundBitmap = backgroundBmp
+        this.rasterDestRect = if (recolorBmp != null || backgroundBmp != null) cropDestRect?.let { RectF(it) } else null
         this.wordRubySegments = words.map { ow ->
             if (ow.word.reading.isNotEmpty() && Kana.hasKanji(ow.word.surface)) {
                 RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
@@ -334,8 +343,36 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     fun clearContent() {
         rasterRecolorBitmap?.let { if (!it.isRecycled) it.recycle() }
         rasterRecolorBitmap = null
+        rasterDestRect = null
         backgroundBitmap = null
-        setContent(emptyList(), emptyList(), null, null)
+        setContent(emptyList(), emptyList(), null, null, null)
+    }
+
+    private fun resolveRasterDestRect(bmp: Bitmap): RectF {
+        rasterDestRect?.let { return it }
+        val inset = borderInset.toFloat()
+        rasterFallbackDestRect.set(inset, inset, inset + bmp.width, inset + bmp.height)
+        return rasterFallbackDestRect
+    }
+
+    private fun analyzeFuriBackground(region: RectF): OklabContrastEngine.BackgroundStats {
+        val bmp = backgroundBitmap?.takeIf { !it.isRecycled }
+            ?: return OklabContrastEngine.BackgroundStats(0.208f, 0f, true)
+        val dst = resolveRasterDestRect(bmp)
+        val mapped = mapViewRectToBitmapRect(
+            viewLeft = region.left,
+            viewTop = region.top,
+            viewRight = region.right,
+            viewBottom = region.bottom,
+            destLeft = dst.left,
+            destTop = dst.top,
+            destRight = dst.right,
+            destBottom = dst.bottom,
+            bmpWidth = bmp.width,
+            bmpHeight = bmp.height,
+        ) ?: return OklabContrastEngine.BackgroundStats(0.208f, 0f, true)
+        bgSampleRect.set(mapped[0].toFloat(), mapped[1].toFloat(), mapped[2].toFloat(), mapped[3].toFloat())
+        return OklabContrastEngine.analyzeBackground(bmp, bgSampleRect)
     }
 
     // ---------------------------------------------------------------------------------------------- drawing
@@ -413,7 +450,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         if (settings.experimentalRasterPitchRecolor) {
             rasterRecolorBitmap?.let { bmp ->
                 if (!bmp.isRecycled) {
-                    canvas.drawBitmap(bmp, 0f, 0f, null)
+                    canvas.drawBitmap(bmp, null, resolveRasterDestRect(bmp), rasterBitmapPaint)
                 }
             }
         }
@@ -616,7 +653,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         furiRect.set(left, top, right, bottom)
 
         // Adaptive high-contrast styling via OklabContrastEngine
-        val bgStats = OklabContrastEngine.analyzeBackground(backgroundBitmap, furiRect)
+        val bgStats = analyzeFuriBackground(furiRect)
         val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
         val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
         val pillStyle = OklabContrastEngine.computePillStyle(
@@ -710,7 +747,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         furiRect.set(left, top, right, bottom)
 
         // Adaptive high-contrast styling via OklabContrastEngine
-        val bgStats = OklabContrastEngine.analyzeBackground(backgroundBitmap, furiRect)
+        val bgStats = analyzeFuriBackground(furiRect)
         val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
         val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
         val pillStyle = OklabContrastEngine.computePillStyle(
@@ -1008,8 +1045,161 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     companion object {
         var onDragStateChangedListener: ((Boolean) -> Unit)? = null
 
+        /** Converts an OCR box (crop pixel coords) to local view coords given the crop's exact float screen origin. */
+        fun toLocal(b: Box, cropLeft: Float, cropTop: Float, view: Rect, scaleX: Float = 1f, scaleY: Float = 1f) =
+            RectF(
+                b.left / scaleX + cropLeft - view.left,
+                b.top / scaleY + cropTop - view.top,
+                b.right / scaleX + cropLeft - view.left,
+                b.bottom / scaleY + cropTop - view.top,
+            )
+
         /** Converts an OCR box (crop pixel coords) to local view coords given the crop's screen origin. */
         fun toLocal(b: Box, cropLeft: Int, cropTop: Int, view: Rect, scaleX: Float = 1f, scaleY: Float = 1f) =
-            RectF(b.left / scaleX + cropLeft - view.left, b.top / scaleY + cropTop - view.top, b.right / scaleX + cropLeft - view.left, b.bottom / scaleY + cropTop - view.top)
+            toLocal(b, cropLeft.toFloat(), cropTop.toFloat(), view, scaleX, scaleY)
     }
+}
+
+/**
+ * Computes the clipped capture-bitmap crop bounds `[left, top, right, bottom]` from a CaptureWindow's
+ * screen bounds, its border inset, capture scale `(scaleX, scaleY)`, and full capture frame dimensions.
+ */
+internal fun computeCropBounds(
+    viewLeft: Int,
+    viewTop: Int,
+    viewRight: Int,
+    viewBottom: Int,
+    borderInset: Int,
+    scaleX: Float,
+    scaleY: Float,
+    fullWidth: Int,
+    fullHeight: Int,
+): IntArray {
+    val cLeft = ((viewLeft + borderInset) * scaleX).roundToInt().coerceIn(0, fullWidth)
+    val cTop = ((viewTop + borderInset) * scaleY).roundToInt().coerceIn(0, fullHeight)
+    val cRight = ((viewRight - borderInset) * scaleX).roundToInt().coerceIn(0, fullWidth)
+    val cBottom = ((viewBottom - borderInset) * scaleY).roundToInt().coerceIn(0, fullHeight)
+    return intArrayOf(cLeft, cTop, cRight, cBottom)
+}
+
+/**
+ * Computes the view-local destination rectangle `[left, top, right, bottom]` where a crop bitmap
+ * (and its 1:1 raster pitch overlay) must be drawn inside `CaptureWindow` so every pixel lands
+ * back on its exact physical screen coordinate.
+ */
+internal fun computeCropDestInView(
+    cropLeft: Int,
+    cropTop: Int,
+    cropRight: Int,
+    cropBottom: Int,
+    viewLeft: Int,
+    viewTop: Int,
+    scaleX: Float,
+    scaleY: Float,
+): FloatArray = floatArrayOf(
+    cropLeft / scaleX - viewLeft,
+    cropTop / scaleY - viewTop,
+    cropRight / scaleX - viewLeft,
+    cropBottom / scaleY - viewTop,
+)
+
+/**
+ * Pure JVM equivalent of [CaptureWindow.toLocal]: maps an OCR box in crop bitmap pixels to
+ * CaptureWindow local view coordinates `[left, top, right, bottom]`.
+ */
+internal fun cropBoxToLocalCoords(
+    boxLeft: Float,
+    boxTop: Float,
+    boxRight: Float,
+    boxBottom: Float,
+    cropOriginX: Float,
+    cropOriginY: Float,
+    viewLeft: Int,
+    viewTop: Int,
+    scaleX: Float = 1f,
+    scaleY: Float = 1f,
+): FloatArray = floatArrayOf(
+    boxLeft / scaleX + cropOriginX - viewLeft,
+    boxTop / scaleY + cropOriginY - viewTop,
+    boxRight / scaleX + cropOriginX - viewLeft,
+    boxBottom / scaleY + cropOriginY - viewTop,
+)
+
+/**
+ * Inverse of [cropBoxToLocalCoords] matching `RasterPitchRecolorEngine.generateOverlay`:
+ * maps a view-local box back to crop bitmap pixel bounds `[bx0, by0, bx1, by1]` using floor/ceil.
+ */
+internal fun localBoxToCropPixelBounds(
+    localLeft: Float,
+    localTop: Float,
+    localRight: Float,
+    localBottom: Float,
+    cropOriginX: Float,
+    cropOriginY: Float,
+    viewLeft: Int,
+    viewTop: Int,
+    scaleX: Float,
+    scaleY: Float,
+    bmpWidth: Int,
+    bmpHeight: Int,
+): IntArray {
+    val bx0 = floor(((localLeft + viewLeft - cropOriginX) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth - 1)
+    val by0 = floor(((localTop + viewTop - cropOriginY) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight - 1)
+    val bx1 = ceil(((localRight + viewLeft - cropOriginX) * scaleX).toDouble()).toInt().coerceIn(bx0 + 1, bmpWidth)
+    val by1 = ceil(((localBottom + viewTop - cropOriginY) * scaleY).toDouble()).toInt().coerceIn(by0 + 1, bmpHeight)
+    return intArrayOf(bx0, by0, bx1, by1)
+}
+
+/**
+ * Projects a crop/overlay bitmap pixel coordinate `(px, py)` through `CaptureWindow`'s view-local
+ * destination rect `(destLeft, destTop, destRight, destBottom)` back to physical screen coordinates.
+ */
+internal fun mapCropPixelToScreen(
+    px: Float,
+    py: Float,
+    viewLeft: Int,
+    viewTop: Int,
+    destLeft: Float,
+    destTop: Float,
+    destRight: Float,
+    destBottom: Float,
+    bmpWidth: Int,
+    bmpHeight: Int,
+): FloatArray {
+    val destW = destRight - destLeft
+    val destH = destBottom - destTop
+    val viewX = destLeft + px * (destW / bmpWidth)
+    val viewY = destTop + py * (destH / bmpHeight)
+    return floatArrayOf(viewLeft + viewX, viewTop + viewY)
+}
+
+/**
+ * Maps a view-local rectangle (e.g. furigana pill `furiRect`) into clamped pixel coordinates
+ * `[x0, y0, x1, y1]` inside a crop bitmap whose view-local destination rectangle is
+ * `(destLeft, destTop, destRight, destBottom)`. Returns `null` if the bitmap/destination rect is
+ * invalid or the clamped intersection is empty.
+ */
+internal fun mapViewRectToBitmapRect(
+    viewLeft: Float,
+    viewTop: Float,
+    viewRight: Float,
+    viewBottom: Float,
+    destLeft: Float,
+    destTop: Float,
+    destRight: Float,
+    destBottom: Float,
+    bmpWidth: Int,
+    bmpHeight: Int,
+): IntArray? {
+    val destW = destRight - destLeft
+    val destH = destBottom - destTop
+    if (bmpWidth <= 0 || bmpHeight <= 0 || destW <= 0f || destH <= 0f) return null
+    val scaleX = bmpWidth / destW
+    val scaleY = bmpHeight / destH
+    val x0 = floor(((viewLeft - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
+    val y0 = floor(((viewTop - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
+    val x1 = ceil(((viewRight - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
+    val y1 = ceil(((viewBottom - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
+    if (x1 <= x0 || y1 <= y0) return null
+    return intArrayOf(x0, y0, x1, y1)
 }

@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import app.gaku.Settings
 import app.gaku.capture.RescanState
 import app.gaku.engine.ComprehensionSnapshot
 import app.gaku.engine.SessionLogEntry
@@ -31,6 +32,7 @@ interface OverlayToolbarCallbacks {
     fun onSpeakSentence()
     fun onExplainSentence()
     fun onOpenSentenceLog()
+    fun onMoveJoycon() {}
 }
 
 /**
@@ -44,12 +46,14 @@ interface OverlayToolbarCallbacks {
  * - 1-tap Speak (`🔊`)
  * - 1-tap Google Helium (`✦ Explain`)
  * - Rolling 50-line Sentence Log (`≡`)
+ * - One-shot Joycon Move trigger (`✥ Move`, when Joycon is enabled)
  */
 class OverlayToolbar(
     private val ctx: Context,
     private val callbacks: OverlayToolbarCallbacks,
 ) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
+    private val settings = Settings(ctx)
     private val g = ctx.dpi(5)
 
     var isDragMode = false; private set
@@ -89,6 +93,18 @@ class OverlayToolbar(
     private val speakChip = pillChip("🔊") { callbacks.onSpeakSentence() }
     private val explainChip = pillChip("✦ Explain", fg = Color.WHITE, bg = Palette.INDIGO) { callbacks.onExplainSentence() }
     private val logChip = pillChip("≡ 0") { callbacks.onOpenSentenceLog() }
+    private val moveJoyconChip = pillChip("✥ Move", fg = Palette.KIN, bg = Palette.NIGHT_CARD) {
+        val wasDetached = isDetached
+        isDetached = false
+        if (isExpanded) {
+            setExpanded(false)
+        } else if (wasDetached) {
+            updateLayoutMode()
+        }
+        callbacks.onMoveJoycon()
+    }.apply {
+        visibility = if (settings.joyconEnabled) View.VISIBLE else View.GONE
+    }
     private val collapseChip = pillChip("✕", fg = Palette.NIGHT_INK_2, bg = Palette.NIGHT_CARD) {
         isDetached = false
         setExpanded(false)
@@ -104,6 +120,7 @@ class OverlayToolbar(
         addView(speakChip, chipLp())
         addView(explainChip, chipLp())
         addView(logChip, chipLp())
+        addView(moveJoyconChip, chipLp())
         addView(collapseChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
@@ -219,6 +236,7 @@ class OverlayToolbar(
 
     private fun updateLayoutMode() {
         val full = isFullBar
+        moveJoyconChip.visibility = if (settings.joyconEnabled) View.VISIBLE else View.GONE
         compactBar.visibility = if (full) View.GONE else View.VISIBLE
         fullBar.visibility = if (full) View.VISIBLE else View.GONE
         (scroll.background as? GradientDrawable)?.apply {
@@ -235,6 +253,7 @@ class OverlayToolbar(
     fun show(captureRect: Rect) {
         lastAnchor = Rect(captureRect)
         visible = true
+        moveJoyconChip.visibility = if (settings.joyconEnabled) View.VISIBLE else View.GONE
         reposition()
     }
 

@@ -591,24 +591,26 @@ class UpdateManagerTest {
         )
 
         val currentVer = app.gaku.BuildConfig.VERSION_NAME
+        val hop1Ver = "9.0.0-alpha1"
+        val hop2Ver = "9.0.0-alpha2"
         val releasesJson = """
         [
           {
-            "tag_name": "v3.0.0-alpha9",
-            "name": "Gaku v3.0.0-alpha9",
+            "tag_name": "v${hop2Ver}",
+            "name": "Gaku v${hop2Ver}",
             "prerelease": true,
             "draft": false,
-            "body": "Alpha 9",
-            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha9",
+            "body": "Future Hop 2",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v${hop2Ver}",
             "assets": [
               {
-                "name": "Gaku-v3.0.0-alpha9-universal.apk",
+                "name": "Gaku-v${hop2Ver}-universal.apk",
                 "browser_download_url": "https://example.com/apk9.apk",
                 "size": 65000000,
                 "content_type": "application/vnd.android.package-archive"
               },
               {
-                "name": "Gaku-v3.0.0-alpha9-from-v3.0.0-alpha8-universal.patch",
+                "name": "Gaku-v${hop2Ver}-from-v${hop1Ver}-universal.patch",
                 "browser_download_url": "https://example.com/p9.patch",
                 "size": 1200000,
                 "content_type": "application/octet-stream"
@@ -616,21 +618,21 @@ class UpdateManagerTest {
             ]
           },
           {
-            "tag_name": "v3.0.0-alpha8",
-            "name": "Gaku v3.0.0-alpha8",
+            "tag_name": "v${hop1Ver}",
+            "name": "Gaku v${hop1Ver}",
             "prerelease": true,
             "draft": false,
-            "body": "Alpha 8",
-            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha8",
+            "body": "Future Hop 1",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v${hop1Ver}",
             "assets": [
               {
-                "name": "Gaku-v3.0.0-alpha8-universal.apk",
+                "name": "Gaku-v${hop1Ver}-universal.apk",
                 "browser_download_url": "https://example.com/apk8.apk",
                 "size": 64000000,
                 "content_type": "application/vnd.android.package-archive"
               },
               {
-                "name": "Gaku-v3.0.0-alpha8-from-v${currentVer}-universal.patch",
+                "name": "Gaku-v${hop1Ver}-from-v${currentVer}-universal.patch",
                 "browser_download_url": "https://example.com/p8.patch",
                 "size": 1100000,
                 "content_type": "application/octet-stream"
@@ -648,14 +650,14 @@ class UpdateManagerTest {
 
         val result = customUpdateManager.checkForUpdates(includePrereleases = true)
         assertTrue("Update should be available", result.isUpdateAvailable)
-        assertEquals("3.0.0-alpha9", result.latestVersionName)
+        assertEquals(hop2Ver, result.latestVersionName)
         assertTrue("Should be able to use delta", result.canUseDelta)
         assertNotNull("Delta asset should not be null", result.deltaPatchAsset)
         assertEquals(2, result.patchChain.size)
         assertEquals(currentVer, result.patchChain[0].fromVersion)
-        assertEquals("3.0.0-alpha8", result.patchChain[0].toVersion)
-        assertEquals("3.0.0-alpha8", result.patchChain[1].fromVersion)
-        assertEquals("3.0.0-alpha9", result.patchChain[1].toVersion)
+        assertEquals(hop1Ver, result.patchChain[0].toVersion)
+        assertEquals(hop1Ver, result.patchChain[1].fromVersion)
+        assertEquals(hop2Ver, result.patchChain[1].toVersion)
         assertEquals(2300000L, result.deltaPatchAsset?.sizeBytes)
     }
 }

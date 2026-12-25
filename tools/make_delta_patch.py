@@ -270,12 +270,31 @@ def extract_abi_and_flavor(filename: str) -> Tuple[str, str]:
     return abi, flavor
 
 
+def detect_version_code(fallback: int = 2070) -> int:
+    """Auto-parses versionCode from app/build.gradle.kts and multiplies by 10."""
+    candidates = [
+        Path("app/build.gradle.kts"),
+        Path(__file__).resolve().parent.parent / "app" / "build.gradle.kts",
+    ]
+    for gradle_path in candidates:
+        if gradle_path.is_file():
+            try:
+                content = gradle_path.read_text(encoding="utf-8")
+                match = re.search(r"versionCode\s*=\s*(\d+)", content)
+                if match:
+                    return int(match.group(1)) * 10
+            except OSError:
+                continue
+    return fallback
+
+
 def batch_generate_patches(
     old_dir: Path,
     new_dir: Path,
     out_dir: Path,
     repo: str = "ExecuteOrd66/Gaku-redone",
     tag_name: str = "v3.0.0-alpha2",
+    version_code: Optional[int] = None,
 ) -> Dict:
     """
     Discovers matching APKs in old_dir and new_dir, generates delta patches,
@@ -349,9 +368,11 @@ def batch_generate_patches(
             }
         )
 
+    resolved_version_code = version_code if version_code is not None else detect_version_code()
+
     manifest = {
         "versionName": clean_version,
-        "versionCode": 2012,
+        "versionCode": resolved_version_code,
         "releaseNotes": "Zero-GMS, LiteRT 2.5.0 + Huawei Kirin DaVinci NPU, in-app bsdiff delta updates & Obtainium support.",
         "releaseUrl": f"https://github.com/{repo}/releases/tag/{tag_name}",
         "packages": manifest_packages,
@@ -383,6 +404,12 @@ def main():
     parser.add_argument("--out-dir", type=Path, default=Path("dist"), help="Output directory for patches and manifest")
     parser.add_argument("--tag", type=str, default="v3.0.0-alpha2", help="GitHub Release tag name")
     parser.add_argument("--repo", type=str, default="ExecuteOrd66/Gaku-redone", help="GitHub owner/repo")
+    parser.add_argument(
+        "--version-code",
+        type=int,
+        default=None,
+        help="Manifest versionCode (defaults to app/build.gradle.kts versionCode * 10, fallback 2070)",
+    )
     parser.add_argument("--no-verify", action="store_true", help="Skip byte-for-byte reconstruction verification")
     parser.add_argument("--verify-only", action="store_true", help="Verify patch application against target")
     parser.add_argument(
@@ -409,7 +436,14 @@ def main():
         return
 
     if args.old_dir and args.new_dir:
-        batch_generate_patches(args.old_dir, args.new_dir, args.out_dir, repo=args.repo, tag_name=args.tag)
+        batch_generate_patches(
+            args.old_dir,
+            args.new_dir,
+            args.out_dir,
+            repo=args.repo,
+            tag_name=args.tag,
+            version_code=args.version_code,
+        )
         return
 
     if args.old_apk and args.new_apk:
