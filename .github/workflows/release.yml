@@ -10,8 +10,17 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-apks:
+    name: Build ${{ matrix.flavor }} APKs
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: standard
+            task: assembleStandardRelease
+          - flavor: huawei
+            task: assembleHuaweiRelease
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,28 +32,55 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-          cache: 'gradle'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Set up Android NDK & CMake
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "cmake;3.22.1" "ndk;27.2.12479018"
 
-      - name: Install bsdiff
-        run: sudo apt-get update && sudo apt-get install -y bsdiff
-
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Assemble Release APKs
-        run: ./gradlew assembleRelease --no-daemon
+      - name: Assemble ${{ matrix.flavor }} Release APKs
+        run: |
+          ./gradlew ${{ matrix.task }} \
+            --build-cache \
+            --parallel \
+            -Dorg.gradle.jvmargs="-Xmx5120m -XX:+UseG1GC"
+
+      - name: Upload ${{ matrix.flavor }} APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apks-${{ matrix.flavor }}
+          path: app/build/outputs/apk/${{ matrix.flavor }}/release/Gaku-*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    name: Generate Deltas & Publish Release
+    needs: build-apks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-apks-*
+          merge-multiple: true
+          path: dist/release-assets
+
+      - name: Install bsdiff
+        run: sudo apt-get update && sudo apt-get install -y bsdiff
 
       - name: Stage Artifacts & Generate Delta Patches
         run: |
-          mkdir -p dist/release-assets
-          cp app/build/outputs/apk/standard/release/Gaku-*.apk dist/release-assets/
-          cp app/build/outputs/apk/huawei/release/Gaku-*.apk dist/release-assets/
-
           TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}"
 
           # Fetch previous release APKs for bsdiff delta generation
@@ -67,6 +103,13 @@ jobs:
           sha256sum *.apk > SHA256SUMS.txt
           ls -1 *.patch >/dev/null 2>&1 && sha256sum *.patch >> SHA256SUMS.txt || true
           cat SHA256SUMS.txt
+
+          # Ensure release notes file exists
+          RELEASE_NOTES_PATH="../${TAG_NAME}/RELEASE_NOTES.md"
+          if [ ! -f "$RELEASE_NOTES_PATH" ]; then
+            mkdir -p "../${TAG_NAME}"
+            echo "Release binaries and delta patches for ${TAG_NAME}." > "$RELEASE_NOTES_PATH"
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -75,7 +118,7 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}
           name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }} (Virtual Joycon, Ergonomic Popup, Safe Furigana)"
-          body_path: dist/v3.0.0-alpha4/RELEASE_NOTES.md
+          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}/RELEASE_NOTES.md
           prerelease: true
           files: |
             dist/release-assets/*.apk
