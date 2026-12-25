@@ -41,7 +41,7 @@ class LocalSystemTtsProvider(
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val audioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
@@ -54,6 +54,16 @@ class LocalSystemTtsProvider(
     private val pendingUtterances = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val focusLock = Any()
     private var activeFocusRequest: AudioFocusRequest? = null
+
+    private fun checkJapaneseAvailability(engine: TextToSpeech): Int {
+        val direct = engine.isLanguageAvailable(Locale.JAPANESE)
+        if (direct >= 0) return direct
+        val japan = engine.isLanguageAvailable(Locale.JAPAN)
+        if (japan >= 0) return japan
+        val ja = engine.isLanguageAvailable(Locale("ja"))
+        if (ja >= 0) return ja
+        return direct
+    }
 
     /**
      * Returns available Japanese voices ranked offline-first, then highest quality, then name.
@@ -80,7 +90,7 @@ class LocalSystemTtsProvider(
      */
     suspend fun isJapaneseVoiceAvailable(): Boolean {
         val engine = ensureInitialized() ?: return false
-        val status = engine.isLanguageAvailable(Locale.JAPANESE)
+        val status = checkJapaneseAvailability(engine)
         return status != TextToSpeech.LANG_MISSING_DATA &&
             status != TextToSpeech.LANG_NOT_SUPPORTED
     }
@@ -102,7 +112,7 @@ class LocalSystemTtsProvider(
                 errorMessage = "Android TextToSpeech initialization failed",
             )
 
-        val langStatus = engine.isLanguageAvailable(Locale.JAPANESE)
+        val langStatus = checkJapaneseAvailability(engine)
         if (langStatus == TextToSpeech.LANG_MISSING_DATA ||
             langStatus == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
@@ -137,7 +147,8 @@ class LocalSystemTtsProvider(
             )
         }
 
-        val completed: Boolean = withTimeoutOrNull(timeoutMs.coerceAtLeast(1_000L)) {
+        val effectiveTimeout = maxOf(timeoutMs.coerceAtLeast(1_000L), (normalized.length * 400L) + 15_000L)
+        val completed: Boolean = withTimeoutOrNull(effectiveTimeout) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 cont.invokeOnCancellation {
                     if (pendingUtterances.remove(utteranceId) != null) {
@@ -158,7 +169,7 @@ class LocalSystemTtsProvider(
             return TtsResult(
                 success = false,
                 backendUsed = TtsBackend.LOCAL,
-                errorMessage = "Local TTS timed out after ${timeoutMs}ms",
+                errorMessage = "Local TTS timed out after ${effectiveTimeout}ms",
             )
         }
 
@@ -347,11 +358,22 @@ class LocalSystemTtsProvider(
         }
 
         val status = withTimeoutOrNull(INIT_TIMEOUT_MS) { deferred.await() }
-        return if (status == TextToSpeech.SUCCESS) tts else null
+        if (status != TextToSpeech.SUCCESS) {
+            synchronized(initLock) {
+                if (initDeferred === deferred) {
+                    initDeferred = null
+                    runCatching { tts?.shutdown() }
+                    tts = null
+                }
+            }
+            return null
+        }
+        return tts
     }
 
     private fun configureEngine(engine: TextToSpeech, config: TtsConfig) {
-        engine.language = Locale.JAPANESE
+        val targetLocale = if (engine.isLanguageAvailable(Locale.JAPANESE) >= 0) Locale.JAPANESE else Locale.JAPAN
+        runCatching { engine.language = targetLocale }
         engine.setSpeechRate(config.clampedSpeechRate())
         engine.setPitch(config.clampedPitch())
 

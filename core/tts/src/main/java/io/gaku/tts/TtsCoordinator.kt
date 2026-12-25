@@ -357,7 +357,7 @@ class TtsCoordinator(
             return runLocalProvider(
                 normalizedText = normalizedText,
                 config = config,
-                timeoutMs = timeoutMs,
+                timeoutMs = timeoutMs.coerceAtLeast(LOCAL_MIN_TIMEOUT_MS),
                 playAudio = playAudio,
                 fallbackFrom = null,
                 fallbackReason = null,

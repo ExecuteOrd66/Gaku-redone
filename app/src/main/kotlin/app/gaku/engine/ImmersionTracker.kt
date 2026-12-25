@@ -93,6 +93,7 @@ data class SessionLogEntry(
     val oneTargetLemma: String?,
     val thumbnailJpeg: ByteArray?,
     val backend: String,
+    val fullScreenshot: ByteArray? = null,
 )
 
 /**
@@ -304,8 +305,9 @@ class ImmersionTracker(
         comprehension: ComprehensionSnapshot,
         cropBitmap: Bitmap?,
         backend: String,
+        fullScreenshotBytes: ByteArray? = null,
     ): SessionLogEntry {
-        val thumb = cropBitmap?.let { encodeThumbnailJpeg(it) }
+        val thumb = cropBitmap?.let { encodeThumbnailJpeg(it) } ?: fullScreenshotBytes
         return synchronized(sessionLock) {
             sessionTotalWords += comprehension.totalLookupable
             sessionKnownWords += comprehension.knownOrIgnoredCount
@@ -319,6 +321,7 @@ class ImmersionTracker(
                 oneTargetLemma = comprehension.oneTargetWord?.let { it.lemma.ifEmpty { it.surface } },
                 thumbnailJpeg = thumb,
                 backend = backend,
+                fullScreenshot = fullScreenshotBytes,
             )
             // Avoid exact back-to-back duplicate in log
             if (sessionLog.firstOrNull()?.text != entry.text) {

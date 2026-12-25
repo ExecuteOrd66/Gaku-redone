@@ -50,8 +50,18 @@ class OverlayToolbar(
     private val callbacks: OverlayToolbarCallbacks,
 ) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
-    private val g = ctx.dpi(6)
+    private val g = ctx.dpi(5)
 
+    var isDragMode = false; private set
+    var isDetached = false; private set
+    var isExpanded = false; private set
+
+    private var detachedX = 0
+    private var detachedY = 0
+
+    val isFullBar: Boolean get() = isDragMode || isDetached || isExpanded
+
+    // --- Full control bar components ---
     private val statusDot = View(ctx).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -67,7 +77,7 @@ class OverlayToolbar(
     private val autoChip = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(ctx.dpi(8), ctx.dpi(5), ctx.dpi(9), ctx.dpi(5))
+        setPadding(ctx.dpi(8), ctx.dpi(4), ctx.dpi(8), ctx.dpi(4))
         background = chipBg(Palette.NIGHT_CARD, Palette.NIGHT_HAIRLINE)
         addView(statusDot, LinearLayout.LayoutParams(ctx.dpi(7), ctx.dpi(7)).apply { marginEnd = ctx.dpi(5) })
         addView(autoLabel)
@@ -79,24 +89,50 @@ class OverlayToolbar(
     private val speakChip = pillChip("🔊") { callbacks.onSpeakSentence() }
     private val explainChip = pillChip("✦ Explain", fg = Color.WHITE, bg = Palette.INDIGO) { callbacks.onExplainSentence() }
     private val logChip = pillChip("≡ 0") { callbacks.onOpenSentenceLog() }
+    private val collapseChip = pillChip("✕", fg = Palette.NIGHT_INK_2, bg = Palette.NIGHT_CARD) {
+        isDetached = false
+        setExpanded(false)
+    }
 
-    private val strip = LinearLayout(ctx).apply {
+    private val fullBar = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(g, ctx.dpi(5), g, ctx.dpi(5))
+        setPadding(g, ctx.dpi(4), g, ctx.dpi(4))
         addView(autoChip, chipLp())
         addView(freezeChip, chipLp())
         addView(hudChip, chipLp())
         addView(speakChip, chipLp())
         addView(explainChip, chipLp())
-        addView(logChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(logChip, chipLp())
+        addView(collapseChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    private val scroll = HorizontalScrollView(ctx).apply {
+    // --- Compact quick toolbar components (Audio & AI top-right) ---
+    private val miniSpeakBtn = pillChip("🔊", paddingH = 7, paddingV = 4) { callbacks.onSpeakSentence() }
+    private val miniExplainBtn = pillChip("✦", fg = Color.WHITE, bg = Palette.INDIGO, paddingH = 8, paddingV = 4) { callbacks.onExplainSentence() }
+    private val miniExpandBtn = pillChip("⋯", fg = Palette.NIGHT_INK_2, bg = Color.TRANSPARENT, paddingH = 6, paddingV = 4) { setExpanded(true) }
+
+    private val compactBar = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ctx.dpi(4), ctx.dpi(3), ctx.dpi(4), ctx.dpi(3))
+        addView(miniSpeakBtn, chipLp(end = 3))
+        addView(miniExplainBtn, chipLp(end = 3))
+        addView(miniExpandBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private val strip = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(compactBar)
+        addView(fullBar)
+    }
+
+    val scroll: HorizontalScrollView = HorizontalScrollView(ctx).apply {
         isHorizontalScrollBarEnabled = false
         background = GradientDrawable().apply {
             setColor(Palette.NIGHT)
-            cornerRadius = ctx.dp(18f)
+            cornerRadius = ctx.dp(16f)
             setStroke(ctx.dpi(1), Palette.NIGHT_HAIRLINE)
         }
         elevation = ctx.dp(6f)
@@ -107,7 +143,89 @@ class OverlayToolbar(
     private var lastAnchor = Rect()
     private var visible = false
 
+    // Touch & drag handling on the floating toolbar itself
+    private var touchDownRawX = 0f
+    private var touchDownRawY = 0f
+    private var touchStartParamX = 0
+    private var touchStartParamY = 0
+    private var isDraggingSelf = false
+    private val longPressTimeoutMs = 240L
+    private val longPressSelfRunnable = Runnable {
+        if (!isFullBar) {
+            setExpanded(true)
+        }
+    }
+
+    init {
+        // Register drag listener with CaptureWindow so moving/resizing box reveals full control bar
+        CaptureWindow.onDragStateChangedListener = { dragging ->
+            setDragMode(dragging)
+        }
+
+        // Setup touch drag & click-hold on the toolbar scroll container
+        scroll.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    touchDownRawX = e.rawX
+                    touchDownRawY = e.rawY
+                    touchStartParamX = params.x
+                    touchStartParamY = params.y
+                    isDraggingSelf = false
+                    scroll.postDelayed(longPressSelfRunnable, longPressTimeoutMs)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.rawX - touchDownRawX).toInt()
+                    val dy = (e.rawY - touchDownRawY).toInt()
+                    if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) > ctx.dp(6f)) {
+                        scroll.removeCallbacks(longPressSelfRunnable)
+                        isDraggingSelf = true
+                        isDetached = true
+                        val (sw, sh) = Overlay.screenSize(ctx)
+                        detachedX = (touchStartParamX + dx).coerceIn(ctx.dpi(4), max(ctx.dpi(4), sw - params.width - ctx.dpi(4)))
+                        detachedY = (touchStartParamY + dy).coerceIn(ctx.dpi(20), max(ctx.dpi(20), sh - params.height - ctx.dpi(20)))
+                        params.x = detachedX
+                        params.y = detachedY
+                        updateLayoutMode()
+                        Overlay.update(wm, scroll, params)
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    scroll.removeCallbacks(longPressSelfRunnable)
+                    if (isDraggingSelf) {
+                        isDraggingSelf = false
+                        return@setOnTouchListener true
+                    }
+                }
+            }
+            false
+        }
+
+        updateLayoutMode()
+    }
+
     val isShowing: Boolean get() = scroll.isAttachedToWindow
+
+    fun setExpanded(expanded: Boolean) {
+        if (isExpanded == expanded) return
+        isExpanded = expanded
+        updateLayoutMode()
+    }
+
+    fun setDragMode(dragging: Boolean) {
+        if (isDragMode == dragging) return
+        isDragMode = dragging
+        updateLayoutMode()
+    }
+
+    private fun updateLayoutMode() {
+        val full = isFullBar
+        compactBar.visibility = if (full) View.GONE else View.VISIBLE
+        fullBar.visibility = if (full) View.VISIBLE else View.GONE
+        (scroll.background as? GradientDrawable)?.apply {
+            cornerRadius = if (full) ctx.dp(16f) else ctx.dp(13f)
+        }
+        if (visible) reposition()
+    }
 
     fun updateAnchor(captureRect: Rect) {
         lastAnchor = Rect(captureRect)
@@ -165,6 +283,12 @@ class OverlayToolbar(
             fill = if (speaking) 0x33E5533D else Palette.NIGHT_CARD,
             stroke = if (speaking) Palette.VERMILION else Palette.NIGHT_HAIRLINE,
         )
+        miniSpeakBtn.text = if (speaking) "■" else "🔊"
+        miniSpeakBtn.setTextColor(if (speaking) Palette.VERMILION else Palette.NIGHT_INK)
+        miniSpeakBtn.background = chipBg(
+            fill = if (speaking) 0x33E5533D else Palette.NIGHT_CARD,
+            stroke = if (speaking) Palette.VERMILION else Palette.NIGHT_HAIRLINE,
+        )
     }
 
     fun updateComprehension(snapshot: ComprehensionSnapshot?) {
@@ -203,27 +327,49 @@ class OverlayToolbar(
         val gap = ctx.dpi(6)
         params.width = pw
         params.height = ph
-        params.x = (lastAnchor.centerX() - pw / 2).coerceIn(ctx.dpi(8), max(ctx.dpi(8), sw - pw - ctx.dpi(8)))
-        // Prefer above the box; if too close to status bar, place below the box
-        val topSpace = lastAnchor.top - ctx.dpi(28)
-        params.y = if (topSpace >= ph + gap) {
-            lastAnchor.top - ph - gap
+
+        if (isDetached) {
+            // Floating detached mode: remain at user-placed coordinates
+            params.x = detachedX.coerceIn(ctx.dpi(8), max(ctx.dpi(8), sw - pw - ctx.dpi(8)))
+            params.y = detachedY.coerceIn(ctx.dpi(24), max(ctx.dpi(24), sh - ph - ctx.dpi(24)))
+        } else if (!isFullBar) {
+            // Compact mode: dock unobtrusively at top-right of capture window
+            params.x = (lastAnchor.right - pw).coerceIn(ctx.dpi(8), max(ctx.dpi(8), sw - pw - ctx.dpi(8)))
+            val topSpace = lastAnchor.top - ctx.dpi(28)
+            params.y = if (topSpace >= ph + gap) {
+                lastAnchor.top - ph - gap
+            } else {
+                min(sh - ph - ctx.dpi(28), lastAnchor.bottom + gap).coerceAtLeast(ctx.dpi(24))
+            }
         } else {
-            min(sh - ph - ctx.dpi(28), lastAnchor.bottom + gap).coerceAtLeast(ctx.dpi(24))
+            // Full control bar mode: centered above the box (or below if tight)
+            params.x = (lastAnchor.centerX() - pw / 2).coerceIn(ctx.dpi(8), max(ctx.dpi(8), sw - pw - ctx.dpi(8)))
+            val topSpace = lastAnchor.top - ctx.dpi(28)
+            params.y = if (topSpace >= ph + gap) {
+                lastAnchor.top - ph - gap
+            } else {
+                min(sh - ph - ctx.dpi(28), lastAnchor.bottom + gap).coerceAtLeast(ctx.dpi(24))
+            }
         }
         if (scroll.isAttachedToWindow) Overlay.update(wm, scroll, params) else Overlay.add(wm, scroll, params)
     }
 
-    private fun pillChip(label: String, fg: Int = Palette.NIGHT_INK, bg: Int = Palette.NIGHT_CARD, onClick: () -> Unit) =
-        TextView(ctx).apply {
-            text = label
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(fg)
-            setPadding(ctx.dpi(9), ctx.dpi(5), ctx.dpi(9), ctx.dpi(5))
-            background = chipBg(bg, Palette.NIGHT_HAIRLINE)
-            setOnClickListener { onClick() }
-        }
+    private fun pillChip(
+        label: String,
+        fg: Int = Palette.NIGHT_INK,
+        bg: Int = Palette.NIGHT_CARD,
+        paddingH: Int = 9,
+        paddingV: Int = 5,
+        onClick: () -> Unit,
+    ) = TextView(ctx).apply {
+        text = label
+        textSize = 11.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(fg)
+        setPadding(ctx.dpi(paddingH), ctx.dpi(paddingV), ctx.dpi(paddingH), ctx.dpi(paddingV))
+        background = chipBg(bg, Palette.NIGHT_HAIRLINE)
+        setOnClickListener { onClick() }
+    }
 
     private fun chipBg(fill: Int, stroke: Int) = GradientDrawable().apply {
         setColor(fill)
@@ -231,10 +377,10 @@ class OverlayToolbar(
         setStroke(ctx.dpi(1), stroke)
     }
 
-    private fun chipLp() = LinearLayout.LayoutParams(
+    private fun chipLp(end: Int = 4) = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
-    ).apply { marginEnd = ctx.dpi(4) }
+    ).apply { marginEnd = ctx.dpi(end) }
 }
 
 /**

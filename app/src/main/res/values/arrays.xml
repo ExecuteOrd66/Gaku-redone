@@ -26,7 +26,7 @@
     <string-array name="helium_thinking_values"><item>minimal</item><item>low</item><item>medium</item><item>high</item></string-array>
     <string-array name="parser_labels"><item>Offline (bundled JMdict)</item><item>Jiten.moe</item><item>JPDB</item></string-array>
     <string-array name="parser_values"><item>offline</item><item>jiten</item><item>jpdb</item></string-array>
-    <string-array name="offline_tokenizer_labels"><item>Sudachi (if installed)</item><item>Built-in</item></string-array>
+    <string-array name="offline_tokenizer_labels"><item>Sudachi.rs (GSD1, built-in)</item><item>Simple Pattern Matcher (Legacy)</item></string-array>
     <string-array name="offline_tokenizer_values"><item>sudachi</item><item>builtin</item></string-array>
     <string-array name="sync_labels"><item>Automatic (Jiten preferred)</item><item>Jiten.moe</item><item>JPDB</item><item>Local only</item></string-array>
     <string-array name="sync_values"><item>auto</item><item>jiten</item><item>jpdb</item><item>none</item></string-array>
@@ -39,4 +39,6 @@
     <string-array name="retention_labels"><item>80%</item><item>85%</item><item>88%</item><item>90%</item><item>92%</item><item>95%</item></string-array>
     <string-array name="retention_values"><item>0.80</item><item>0.85</item><item>0.88</item><item>0.90</item><item>0.92</item><item>0.95</item></string-array>
     <string-array name="new_per_day"><item>0</item><item>5</item><item>10</item><item>20</item><item>30</item><item>50</item><item>100</item></string-array>
+    <string-array name="screenshot_retention_days_labels"><item>1 day</item><item>3 days</item><item>7 days (1 week)</item><item>14 days (2 weeks)</item><item>30 days (1 month)</item><item>Keep forever</item></string-array>
+    <string-array name="screenshot_retention_days_values"><item>1</item><item>3</item><item>7</item><item>14</item><item>30</item><item>-1</item></string-array>
 </resources>

@@ -20,6 +20,20 @@ Download from the **[v3.0.0-alpha2 GitHub Release](https://github.com/ExecuteOrd
 | **[`gaku-redone-standard-x86_64.apk`](https://github.com/ExecuteOrd66/Gaku-redone/raw/apks/v3.0.0-alpha2/gaku-redone-standard-x86_64.apk)** | `app.gaku.reader` | **63.81 MiB** (66.91 MB) | **66.91 MB (-76.1%)** | x86_64 tablets, Chromebooks (ARC++/ARCVM), Android Emulators |
 | **[`gaku-redone-standard-universal.apk`](https://github.com/ExecuteOrd66/Gaku-redone/raw/apks/v3.0.0-alpha2/gaku-redone-standard-universal.apk)** | `app.gaku.reader` | **86.14 MiB** (90.32 MB) | **90.32 MB (-67.8%)** | Universal all-ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) |
 
+### 📲 Obtainium 1-Tap Installation & Auto-Updates
+
+Gaku-redone fully supports **[Obtainium](https://obtainium.imranr.dev/)** for seamless GitHub Release tracking and updates:
+- **1-Tap Deep Link**: [Open in Obtainium (`obtainium://app/https://github.com/ExecuteOrd66/Gaku-redone`)](obtainium://app/https://github.com/ExecuteOrd66/Gaku-redone)
+- **Automatic ABI Detection**: APK asset naming (`Gaku-v{version}-{abi}.apk` / `Gaku-v{version}-universal.apk`) allows Obtainium to automatically download the exact architecture for your phone (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
+
+### ⚡ In-App BSDIFF Delta Updates
+
+Gaku-redone features a built-in streaming **BSDIFF40 delta update engine**:
+- **95%+ Bandwidth Savings**: Upgrades between releases only download small delta `.patch` files (typically **2–4 MB** instead of 60+ MB full APK).
+- **Constant Memory O(1)**: Reconstructs target APKs in 64 KB streaming buffers directly from the installed base APK via FileProvider and Apache Commons BZip2.
+- **SHA-256 Verified**: Strict cryptographic verification guarantees byte-for-byte fidelity before invoking Android's `PackageInstaller`.
+- **In-App Check**: Tap **Settings → Updates & About → Check for updates** at any time.
+
 ---
 
 ## Wave 4 Size & Compression Wins (`v3.0.0-alpha2`)

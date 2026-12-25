@@ -14,7 +14,6 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.lifecycle.lifecycleScope
 import app.gaku.GakuApp
 import app.gaku.dictionary.imported.ImportedDictionary
-import app.gaku.dictionary.sudachi.SudachiDictInstaller
 import app.gaku.R
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Sudachi tokenizer dictionary download + user-imported Yomitan dictionaries. */
+/** Built-in dictionaries (JMdict + Sudachi.rs GSD1) and user-imported Yomitan dictionaries. */
 class DictionariesActivity : BaseActivity() {
 
     private val imported get() = GakuApp.instance.imported
@@ -33,10 +32,6 @@ class DictionariesActivity : BaseActivity() {
     private var importJob: Job? = null
     private val sudachi get() = GakuApp.instance.sudachi
     private lateinit var sudachiStatus: TextView
-    private lateinit var sudachiProgress: com.google.android.material.progressindicator.LinearProgressIndicator
-    private lateinit var sudachiBtn: MaterialButton
-    private lateinit var sudachiRemove: MaterialButton
-    private var sudachiJob: Job? = null
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { startImport(it) } }
 
@@ -47,30 +42,14 @@ class DictionariesActivity : BaseActivity() {
         scrollPage {
             card {
                 text("Built in: JMdict (English)", 16f, true)
-                text("Always used. Imported Yomitan dictionaries add extra definitions; " +
+                text("Always used for Japanese word lookups and definitions. Imported Yomitan dictionaries add extra definitions; " +
                     "set \"Definition language\" in Settings to show Japanese (monolingual) definitions first.", 13f, color = context.ink2())
             }
             card {
-                text("Sudachi tokenizer", 16f, true)
-                text("Splits sentences into words the way Jiten.moe does (Sudachi + JMdict), offline. Needs a one-time " +
-                    "download of SudachiDict small (%.0f MB download, %.0f MB on device; Apache-2.0)."
-                        .format(SudachiDictInstaller.DOWNLOAD_BYTES / 1e6, SudachiDictInstaller.EXPECTED_DIC_BYTES / 1e6), 13f, color = context.ink2())
-                sudachiStatus = text("", 13f)
-                sudachiProgress = com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                    max = 1000; visibility = View.GONE; trackCornerRadius = px(4)
-                }
-                add(sudachiProgress)
-                row {
-                    fun btn(t: String, click: () -> Unit) = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                        text = t; isAllCaps = false; cornerRadius = px(12); setOnClickListener { click() }
-                    }.also { addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(6) }) }
-                    sudachiBtn = btn("Download") { if (sudachiJob?.isActive == true) sudachiJob?.cancel() else downloadSudachi() }
-                    sudachiRemove = btn("Remove") {
-                        AlertDialog.Builder(this@DictionariesActivity).setTitle("Remove Sudachi dictionary?")
-                            .setMessage("The built-in parser is used until you download it again.")
-                            .setPositiveButton("Remove") { _, _ -> io { sudachi.uninstall() }.invokeOnCompletion { runOnUiThread { refreshSudachi() } } }
-                            .setNegativeButton("Cancel", null).show()
-                    }
+                text("Built in: Sudachi.rs Tokenizer (GSD1)", 16f, true)
+                text("Splits sentences into words with full morphological analysis and Jiten.moe parity, powered by the bundled zero-copy compact GSD1 dictionary (16.2 MB, zero storage extracted). Always active offline.", 13f, color = context.ink2())
+                sudachiStatus = text("Checking Sudachi status…", 13f).apply {
+                    setPadding(0, px(4), 0, 0)
                 }
             }
             importBtn = button("Import Yomitan dictionary (.zip)") {
@@ -88,45 +67,18 @@ class DictionariesActivity : BaseActivity() {
     }
 
     private fun refreshSudachi() {
-        val busy = sudachiJob?.isActive == true
-        val inst = sudachi.installer
+        val loaded = sudachi.libraryAvailable && sudachi.isInstalled
         sudachiStatus.text = when {
-            !sudachi.libraryAvailable -> "Not supported on this device (${android.os.Build.SUPPORTED_ABIS.firstOrNull()}): ${sudachi.lastError ?: "native library missing"}"
-            busy -> sudachiStatus.text
-            inst.isInstalled -> "Installed · SudachiDict ${inst.installedVersion} · %.0f MB".format(inst.installedBytes / 1e6) +
-                (if (GakuApp.instance.settings.offlineTokenizer == "sudachi") " · active" else " · off (Settings → Offline tokenizer)") +
+            !sudachi.libraryAvailable -> "Native library missing (${android.os.Build.SUPPORTED_ABIS.firstOrNull()}): ${sudachi.lastError ?: "unsupported ABI"}"
+            loaded -> "Active · Bundled compact GSD1 (Sudachi.rs) · Ready offline" +
+                (if (sudachi.loadTimeMs > 0) " (${sudachi.loadTimeMs} ms)" else "") +
+                (if (GakuApp.instance.settings.offlineTokenizer == "sudachi") " · default tokenizer" else " · off (Settings → Offline tokenizer)") +
                 (sudachi.lastError?.let { "\n$it" } ?: "")
-            else -> "Not installed"
+            else -> "Not available"
         }
-        sudachiBtn.isEnabled = sudachi.libraryAvailable
-        sudachiBtn.text = when { busy -> "Cancel"; inst.isInstalled -> "Re-download"; else -> "Download" }
-        sudachiRemove.isEnabled = !busy && inst.isInstalled
-    }
-
-    private fun downloadSudachi() {
-        sudachiProgress.visibility = View.VISIBLE; sudachiProgress.progress = 0
-        sudachiStatus.text = "Connecting…"
-        sudachiJob = lifecycleScope.launch {
-            val job = coroutineContext[Job]
-            val r = runCatching {
-                withContext(Dispatchers.IO) {
-                    sudachi.close()
-                    sudachi.installer.install({ done, total, phase ->
-                        runOnUiThread {
-                            sudachiProgress.progress = (1000 * done / total.coerceAtLeast(1)).toInt().coerceIn(0, 1000)
-                            sudachiStatus.text = "$phase… %.1f / %.1f MB".format(done / 1e6, total / 1e6)
-                        }
-                    }, isCancelled = { job?.isActive == false })
-                    sudachi.warmUp()
-                }
-            }
-            sudachiProgress.visibility = View.GONE
-            sudachiJob = null
-            refreshSudachi()
-            r.onSuccess { ok -> if (!ok) sudachiStatus.text = "Installed, but loading failed: ${sudachi.lastError}" else sudachiStatus.append("\nLoaded in ${sudachi.loadTimeMs} ms") }
-            r.onFailure { sudachiStatus.text = if (it is kotlinx.coroutines.CancellationException) "Download cancelled" else "Download failed: ${it.message}" }
+        if (loaded) {
+            sudachiStatus.setTextColor(color(R.color.gaku_primary))
         }
-        refreshSudachi()
     }
 
     override fun onSupportNavigateUp(): Boolean { finish(); return true }

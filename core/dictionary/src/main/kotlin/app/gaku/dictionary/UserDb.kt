@@ -6,7 +6,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import app.gaku.model.WordStatus
 
-data class HistoryItem(val id: Long, val timestamp: Long, val text: String, val backend: String, val ms: Long)
+data class HistoryItem(
+    val id: Long,
+    val timestamp: Long,
+    val text: String,
+    val backend: String,
+    val ms: Long,
+    val screenshotBytes: ByteArray? = null,
+)
 data class UserWord(val text: String, val reading: String, val status: WordStatus, val timestamp: Long)
 
 /** A review/mining action waiting to be pushed to a remote SRS (offline-first sync outbox). */
@@ -17,15 +24,19 @@ data class PendingAction(
 )
 
 /** Local user data: word statuses (mined / blacklisted / graded) and OCR history. */
-class UserDb(context: Context) : SQLiteOpenHelper(context, "gaku_user.db", null, 1) {
+class UserDb(context: Context, name: String = "gaku_user.db") : SQLiteOpenHelper(context, name, null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE user_word(text TEXT NOT NULL, reading TEXT NOT NULL, status INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(text, reading))")
-        db.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, text TEXT, backend TEXT, ms INTEGER)")
+        db.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, text TEXT, backend TEXT, ms INTEGER, screenshot BLOB)")
         db.execSQL("CREATE TABLE outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, target TEXT, kind TEXT, action TEXT, lemma TEXT, reading TEXT, surface TEXT, sentence TEXT, meta TEXT, attempts INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, last_error TEXT)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE history ADD COLUMN screenshot BLOB") }
+        }
+    }
 
     private companion object { const val SEP = "\u0001" }
 
@@ -54,17 +65,54 @@ class UserDb(context: Context) : SQLiteOpenHelper(context, "gaku_user.db", null,
         buildList { while (c.moveToNext()) add(UserWord(c.getString(0), c.getString(1), WordStatus.of(c.getInt(2)), c.getLong(3))) }
     }
 
-    fun addHistory(text: String, backend: String, ms: Long) {
+    fun addHistory(text: String, backend: String, ms: Long, screenshotBytes: ByteArray? = null, retentionDays: Int = -1) {
         if (text.isBlank()) return
+        val now = System.currentTimeMillis()
         writableDatabase.insert("history", null, ContentValues().apply {
-            put("ts", System.currentTimeMillis()); put("text", text); put("backend", backend); put("ms", ms)
+            put("ts", now); put("text", text); put("backend", backend); put("ms", ms)
+            if (screenshotBytes != null) put("screenshot", screenshotBytes)
         })
         writableDatabase.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 500)")
+        if (retentionDays > 0) {
+            pruneOldScreenshots(retentionDays, now)
+        }
+    }
+
+    /**
+     * Clears old screenshot blobs older than [retentionDays], preserving the history text,
+     * backend, timestamp, and metrics so old mined sentences remain intact.
+     *
+     * @param retentionDays number of days to keep screenshots (e.g. 7). If <= 0, no pruning occurs (keep forever).
+     * @param nowMs reference timestamp (defaults to current system time; injectable for testing).
+     * @return number of screenshot blobs cleared.
+     */
+    fun pruneOldScreenshots(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        if (retentionDays <= 0) return 0
+        val cutoffMs = nowMs - (retentionDays * 86_400_000L)
+        val cv = ContentValues().apply {
+            putNull("screenshot")
+        }
+        return writableDatabase.update("history", cv, "ts < ? AND screenshot IS NOT NULL", arrayOf(cutoffMs.toString()))
     }
 
     fun history(limit: Int = 200): List<HistoryItem> = readableDatabase.rawQuery(
-        "SELECT id, ts, text, backend, ms FROM history ORDER BY id DESC LIMIT $limit", null,
-    ).use { c -> buildList { while (c.moveToNext()) add(HistoryItem(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getLong(4))) } }
+        "SELECT id, ts, text, backend, ms, screenshot FROM history ORDER BY id DESC LIMIT $limit", null,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                add(
+                    HistoryItem(
+                        id = c.getLong(0),
+                        timestamp = c.getLong(1),
+                        text = c.getString(2),
+                        backend = c.getString(3),
+                        ms = c.getLong(4),
+                        screenshotBytes = if (c.isNull(5)) null else c.getBlob(5),
+                    )
+                )
+            }
+        }
+    }
 
     // ------------------------------------------------------------------------------------------- outbox
 

@@ -16,6 +16,7 @@
         <SeekBarPreference app:key="auto_rescan_static_ms" app:title="Static settle time (ms)" android:defaultValue="100" app:min="50" android:max="500" app:seekBarIncrement="25" app:showSeekBarValue="true" app:updatesContinuously="true" app:iconSpaceReserved="false" />
         <ListPreference app:key="auto_rescan_sensitivity" app:title="Change sensitivity" app:defaultValue="balanced" app:entries="@array/rescan_sensitivity_labels" app:entryValues="@array/rescan_sensitivity_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="show_floating_toolbar" app:title="Overlay quick toolbar" app:summary="Show Auto-Rescan, Freeze, 1T HUD, Speak, Explain, and Log strip" app:defaultValue="true" app:iconSpaceReserved="false" />
+        <SeekBarPreference app:key="popup_scale_pct" app:title="Dictionary popup scale (%)" app:summary="Scale dictionary popup card size (70% – 130%)" android:defaultValue="100" app:min="70" android:max="130" app:seekBarIncrement="5" app:showSeekBarValue="true" app:updatesContinuously="true" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="instant_mode" app:title="Instant mode" app:summary="Read automatically after moving or resizing the box" app:defaultValue="false" app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat app:key="underline_words" app:title="Underline words by status" app:defaultValue="true" app:iconSpaceReserved="false" />
         <ListPreference app:key="furigana_mode" app:title="Progressive furigana overlay" app:defaultValue="off" app:entries="@array/furigana_mode_labels" app:entryValues="@array/furigana_mode_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
@@ -50,6 +51,7 @@
     <PreferenceCategory app:title="Storage &amp; Caches" app:iconSpaceReserved="false">
         <Preference app:key="storage_breakdown" app:title="Storage usage breakdown" app:summary="Inspect live MB for OCR models, dictionaries, TTS &amp; Helium caches" app:iconSpaceReserved="false" />
         <ListPreference app:key="tts_cache_max_mb" app:title="TTS audio cache cap" app:defaultValue="50" app:entries="@array/tts_cache_mb_labels" app:entryValues="@array/tts_cache_mb_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="screenshot_retention_days" app:title="Screenshot retention" app:summary="Keep full screenshots in sentence history for" app:defaultValue="7" app:entries="@array/screenshot_retention_days_labels" app:entryValues="@array/screenshot_retention_days_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <Preference app:key="clear_tts_cache" app:title="Clear TTS audio cache" app:summary="Calculating…" app:iconSpaceReserved="false" />
         <Preference app:key="clear_helium_cache" app:title="Clear Helium AI explanation cache" app:summary="Calculating…" app:iconSpaceReserved="false" />
     </PreferenceCategory>
@@ -60,7 +62,7 @@
         <ListPreference app:key="sync_target" app:title="Sync reviews to" app:defaultValue="auto" app:entries="@array/sync_labels" app:entryValues="@array/sync_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <ListPreference app:key="young_threshold" app:title="Young → mature after (days)" app:defaultValue="21" app:entries="@array/young" app:entryValues="@array/young" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <ListPreference app:key="definition_language" app:title="Definition language" app:defaultValue="en" app:entries="@array/definition_language_labels" app:entryValues="@array/definition_language_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
-        <Preference app:key="manage_dictionaries" app:title="Manage dictionaries…" app:summary="Sudachi tokenizer download, Yomitan dictionaries (.zip)" app:iconSpaceReserved="false" />
+        <Preference app:key="manage_dictionaries" app:title="Manage dictionaries…" app:summary="Yomitan dictionaries (.zip), built-in Sudachi.rs &amp; JMdict" app:iconSpaceReserved="false" />
         <Preference app:key="anki_sync_known" app:title="Sync known words from AnkiDroid" app:summary="Import mature cards (≥21d) into Known status" app:iconSpaceReserved="false" />
         <Preference app:key="vocab_export_import" app:title="Export / Import vocabulary (JSON &amp; CSV)" app:summary="100% portable backup of your tracked words" app:iconSpaceReserved="false" />
     </PreferenceCategory>
@@ -91,5 +93,28 @@
         <EditTextPreference app:key="anki_deck" app:title="Deck" app:defaultValue="Mining" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <EditTextPreference app:key="anki_model" app:title="Note type (fields Front/Back)" app:defaultValue="Basic" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
         <Preference app:key="anki_browse" app:title="Test AnkiConnect (open browser)" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="Updates &amp; About" app:iconSpaceReserved="false">
+        <Preference
+            app:key="check_for_updates"
+            app:title="Check for updates"
+            app:summary="Tap to check for new release or delta patch"
+            app:iconSpaceReserved="false" />
+        <Preference
+            app:key="open_in_obtainium"
+            app:title="Open in Obtainium"
+            app:summary="Track and auto-update Gaku via Obtainium (obtainium://app/...)"
+            app:iconSpaceReserved="false" />
+        <Preference
+            app:key="github_releases"
+            app:title="GitHub Releases"
+            app:summary="https://github.com/ExecuteOrd66/Gaku-redone/releases"
+            app:iconSpaceReserved="false" />
+        <Preference
+            app:key="about_app_info"
+            app:title="Version &amp; Device Info"
+            app:summary="Gaku-redone · zero-GMS"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>

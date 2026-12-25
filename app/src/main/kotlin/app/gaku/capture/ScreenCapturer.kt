@@ -130,3 +130,66 @@ class ScreenCapturer(
         }
     }
 }
+
+/**
+ * Compresses full-screen frames to low-quality AVIF / WebP (5% to 90%)
+ * for sentence history and multimodal Gemini AI context.
+ */
+object ScreenshotCompressor {
+    const val DEFAULT_QUALITY = 30
+    const val MIN_QUALITY = 5
+    const val MAX_QUALITY = 90
+
+    fun compress(
+        bitmap: Bitmap,
+        quality: Int = DEFAULT_QUALITY,
+        preferAvif: Boolean = true,
+    ): Pair<ByteArray, String> {
+        val q = quality.coerceIn(MIN_QUALITY, MAX_QUALITY)
+        val baos = java.io.ByteArrayOutputStream()
+
+        // 1. Try AVIF on Android 14+ (API 34+)
+        if (preferAvif && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val avifFormat = runCatching { Bitmap.CompressFormat.valueOf("AVIF") }.getOrNull()
+            if (avifFormat != null) {
+                val ok = runCatching { bitmap.compress(avifFormat, q, baos) }.getOrDefault(false)
+                if (ok && baos.size() > 0) {
+                    return baos.toByteArray() to "image/avif"
+                }
+            }
+        }
+
+        // 2. Try WebP lossy (supported on all modern Android devices)
+        baos.reset()
+        val webpFormat = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val okWebp = runCatching { bitmap.compress(webpFormat, q, baos) }.getOrDefault(false)
+        if (okWebp && baos.size() > 0) {
+            return baos.toByteArray() to "image/webp"
+        }
+
+        // 3. Graceful fallback to JPEG
+        baos.reset()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, q, baos)
+        return baos.toByteArray() to "image/jpeg"
+    }
+
+    fun detectMimeType(bytes: ByteArray): String = when {
+        bytes.size >= 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte() -> "image/webp"
+        bytes.size >= 12 && bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() &&
+            bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte() &&
+            bytes[8] == 'a'.code.toByte() && bytes[9] == 'v'.code.toByte() &&
+            bytes[10] == 'i'.code.toByte() && (bytes[11] == 'f'.code.toByte() || bytes[11] == 's'.code.toByte()) -> "image/avif"
+        bytes.size >= 3 && (bytes[0].toInt() and 0xFF == 0xFF) && (bytes[1].toInt() and 0xFF == 0xD8) && (bytes[2].toInt() and 0xFF == 0xFF) -> "image/jpeg"
+        bytes.size >= 4 && (bytes[0].toInt() and 0xFF == 0x89) && bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() && bytes[3] == 'G'.code.toByte() -> "image/png"
+        else -> "image/jpeg"
+    }
+}

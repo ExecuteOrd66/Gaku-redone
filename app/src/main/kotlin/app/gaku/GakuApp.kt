@@ -57,6 +57,7 @@ class GakuApp : Application() {
     val review by lazy { ReviewService(this, settings, userDb).also { it.onLocalChange = { if (it.isJitenSync()) SyncWorker.scheduleSoon(this) } } }
     val imported by lazy { app.gaku.dictionary.imported.ImportedDictionaries(this) }
     val immersion by lazy { ImmersionTracker(this) }
+    val updateManager by lazy { app.gaku.updater.UpdateManager(this) }
 
     // Secure Keystore API keys + Auto-TTS + Google Helium AI
     val secretStore by lazy { SecretStore.getInstance(this) }

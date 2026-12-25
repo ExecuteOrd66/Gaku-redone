@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -17,12 +18,15 @@ import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import app.gaku.BuildConfig
 import app.gaku.FlavorConfig
 import app.gaku.GakuApp
 import app.gaku.R
 import app.gaku.SyncWorker
 import app.gaku.model.ParsedWord
 import app.gaku.ocr.OcrModelTierId
+import app.gaku.updater.UpdateCheckResult
+import app.gaku.updater.UpdateManager
 import io.gaku.ai.HeliumConfig
 import io.gaku.tts.GeminiTtsVoices
 import io.gaku.tts.GoogleCloudTtsVoices
@@ -167,6 +171,24 @@ class SettingsActivity : BaseActivity() {
                 }; true
             }
 
+            // ---- Updates & About ----
+            findPreference<Preference>("check_for_updates")?.setOnPreferenceClickListener {
+                checkForUpdatesDialog(); true
+            }
+            findPreference<Preference>("open_in_obtainium")?.setOnPreferenceClickListener {
+                val launched = app.updateManager.openInObtainium()
+                if (!launched) {
+                    Toast.makeText(requireContext(), "Obtainium is not installed. Opening website…", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+            findPreference<Preference>("github_releases")?.setOnPreferenceClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.GITHUB_RELEASES_WEB_URL))); true
+            }
+            findPreference<Preference>("about_app_info")?.setOnPreferenceClickListener {
+                showAboutAppInfoDialog(); true
+            }
+
             refreshDynamicSummaries()
         }
 
@@ -204,6 +226,10 @@ class SettingsActivity : BaseActivity() {
                     "${storage.ttsCacheFiles} files · ${formatMb(storage.ttsCacheBytes)} (cap ${app.settings.ttsCacheMaxMb} MB)"
                 findPreference<Preference>("clear_helium_cache")?.summary =
                     "${storage.heliumCacheEntries} cached explanations · ${formatMb(storage.heliumCacheBytes)}"
+                findPreference<Preference>("about_app_info")?.summary =
+                    "Gaku v${BuildConfig.VERSION_NAME} (${BuildConfig.FLAVOR}) · Build ${BuildConfig.VERSION_CODE}"
+                findPreference<Preference>("check_for_updates")?.summary =
+                    "Current: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) · Tap to check"
             }
         }
 
@@ -575,6 +601,211 @@ class SettingsActivity : BaseActivity() {
                     }
                 }
                 .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        // ---- Updates & Obtainium ----
+
+        private fun checkForUpdatesDialog() {
+            val progressDialog = AlertDialog.Builder(requireContext())
+                .setTitle("Checking for Updates")
+                .setMessage("Connecting to GitHub Releases…")
+                .setCancelable(false)
+                .create()
+            progressDialog.show()
+
+            lifecycleScope.launch {
+                val result = try {
+                    app.updateManager.checkForUpdates()
+                } catch (e: Exception) {
+                    progressDialog.dismiss()
+                    if (!isAdded) return@launch
+                    AlertDialog.Builder(requireContext())
+                        .setTitle("Update Check Failed")
+                        .setMessage("Could not check for updates:\n${e.message}\n\nPlease check your connection or check GitHub directly.")
+                        .setPositiveButton("Open GitHub") { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.GITHUB_RELEASES_WEB_URL)))
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                    return@launch
+                }
+
+                progressDialog.dismiss()
+                if (!isAdded) return@launch
+
+                if (!result.isUpdateAvailable) {
+                    AlertDialog.Builder(requireContext())
+                        .setTitle("You're Up to Date!")
+                        .setMessage("Gaku v${result.currentVersionName} is currently the newest release.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                    return@launch
+                }
+
+                val builder = AlertDialog.Builder(requireContext())
+                    .setTitle("Update Available: v${result.latestVersionName}")
+
+                val msg = buildString {
+                    if (result.releaseNotes.isNotBlank()) {
+                        append(result.releaseNotes.trim()).append("\n\n")
+                    }
+                    append("Current: v").append(result.currentVersionName).append(" (code ").append(result.currentVersionCode).append(")\n")
+                    append("Latest: v").append(result.latestVersionName).append(" (code ").append(result.latestVersionCode).append(")\n\n")
+
+                    if (result.canUseDelta && result.deltaPatchAsset != null) {
+                        val patchMb = formatMb(result.deltaPatchAsset.sizeBytes)
+                        val fullMb = result.targetApkAsset?.let { formatMb(it.sizeBytes) } ?: "unknown"
+                        val savingsPct = if (result.targetApkAsset != null && result.targetApkAsset.sizeBytes > 0) {
+                            ((1.0 - result.deltaPatchAsset.sizeBytes.toDouble() / result.targetApkAsset.sizeBytes) * 100).toInt()
+                        } else 0
+                        append("⚡ In-App Delta Patch: ").append(patchMb)
+                        if (savingsPct > 0) {
+                            append(" (saves ").append(savingsPct).append("% vs full ").append(fullMb).append(" APK!)")
+                        }
+                    } else {
+                        val fullMb = result.targetApkAsset?.let { formatMb(it.sizeBytes) } ?: "unknown"
+                        append("Full APK Download: ").append(fullMb)
+                        if (result.fallbackReason != null) {
+                            append(" (").append(result.fallbackReason).append(")")
+                        }
+                    }
+                }
+                builder.setMessage(msg)
+
+                if (result.canUseDelta && result.deltaPatchAsset != null) {
+                    builder.setPositiveButton("Update (Delta ${formatMb(result.deltaPatchAsset.sizeBytes)})") { _, _ ->
+                        startUpdateDownload(result, useDelta = true)
+                    }
+                    if (result.targetApkAsset != null) {
+                        builder.setNeutralButton("Full APK") { _, _ ->
+                            startUpdateDownload(result, useDelta = false)
+                        }
+                    }
+                } else if (result.targetApkAsset != null) {
+                    builder.setPositiveButton("Download & Install") { _, _ ->
+                        startUpdateDownload(result, useDelta = false)
+                    }
+                } else {
+                    builder.setPositiveButton("View on GitHub") { _, _ ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.releaseUrl)))
+                    }
+                }
+
+                builder.setNegativeButton("Later", null)
+                builder.show()
+            }
+        }
+
+        private fun startUpdateDownload(result: UpdateCheckResult, useDelta: Boolean) {
+            val progressDialog = AlertDialog.Builder(requireContext())
+                .setTitle(if (useDelta) "Downloading Delta Patch" else "Downloading Full APK")
+                .setMessage("Starting download…")
+                .setCancelable(false)
+                .create()
+            progressDialog.show()
+
+            lifecycleScope.launch {
+                try {
+                    val updatesDir = app.updateManager.getUpdatesDir()
+                    val targetApk = File(updatesDir, "Gaku-v${result.latestVersionName}.apk")
+
+                    if (useDelta && result.deltaPatchAsset != null) {
+                        val patchFile = File(updatesDir, result.deltaPatchAsset.name)
+                        withContext(Dispatchers.IO) {
+                            app.updateManager.downloadAsset(
+                                asset = result.deltaPatchAsset,
+                                destinationFile = patchFile,
+                                expectedSha256 = result.patchSha256,
+                            ) { downloaded, total ->
+                                val pct = if (total > 0) (downloaded * 100 / total).toInt() else 0
+                                activity?.runOnUiThread {
+                                    progressDialog.setMessage("Downloading delta patch: $pct% (${formatMb(downloaded)} / ${formatMb(total)})")
+                                }
+                            }
+                        }
+
+                        activity?.runOnUiThread {
+                            progressDialog.setTitle("Applying Delta Patch")
+                            progressDialog.setMessage("Reconstructing APK from base APK + patch…")
+                        }
+
+                        withContext(Dispatchers.IO) {
+                            app.updateManager.applyDeltaPatch(
+                                patchFile = patchFile,
+                                targetApkFile = targetApk,
+                                expectedTargetSha256 = result.targetApkSha256,
+                            ) { written, total ->
+                                val pct = if (total > 0) (written * 100 / total).toInt() else 0
+                                activity?.runOnUiThread {
+                                    progressDialog.setMessage("Patching APK: $pct% (${formatMb(written)} / ${formatMb(total)})")
+                                }
+                            }
+                        }
+                    } else if (result.targetApkAsset != null) {
+                        withContext(Dispatchers.IO) {
+                            app.updateManager.downloadAsset(
+                                asset = result.targetApkAsset,
+                                destinationFile = targetApk,
+                                expectedSha256 = result.targetApkSha256,
+                            ) { downloaded, total ->
+                                val pct = if (total > 0) (downloaded * 100 / total).toInt() else 0
+                                activity?.runOnUiThread {
+                                    progressDialog.setMessage("Downloading APK: $pct% (${formatMb(downloaded)} / ${formatMb(total)})")
+                                }
+                            }
+                        }
+                    } else {
+                        throw IllegalStateException("No download asset available")
+                    }
+
+                    progressDialog.dismiss()
+                    if (!isAdded) return@launch
+
+                    val installed = app.updateManager.triggerInstall(targetApk)
+                    if (!installed) {
+                        Toast.makeText(
+                            requireContext(),
+                            "Please allow installation from this source, then tap Install.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                } catch (e: Exception) {
+                    progressDialog.dismiss()
+                    if (!isAdded) return@launch
+                    AlertDialog.Builder(requireContext())
+                        .setTitle("Update Failed")
+                        .setMessage("Failed to download or apply update:\n${e.message}")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
+
+        private fun showAboutAppInfoDialog() {
+            val baseSha256 = runCatching { app.updateManager.getInstalledApkSha256() }.getOrDefault("unavailable")
+            val msg = buildString {
+                append("Gaku-redone: Zero-GMS Immersion Japanese OCR\n\n")
+                append("Version: v").append(BuildConfig.VERSION_NAME).append("\n")
+                append("Build Code: ").append(BuildConfig.VERSION_CODE).append("\n")
+                append("Flavor: ").append(BuildConfig.FLAVOR).append("\n")
+                append("Supported ABIs: ").append(Build.SUPPORTED_ABIS.joinToString(", ")).append("\n\n")
+                append("Installed Base APK:\n").append(requireContext().applicationInfo.sourceDir).append("\n\n")
+                append("Base APK SHA-256:\n").append(baseSha256).append("\n\n")
+                append("Obtainium Deep Link:\n").append(UpdateManager.OBTAINIUM_DEEP_LINK)
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle("Version & Device Info")
+                .setMessage(msg)
+                .setPositiveButton("Copy Info") { _, _ ->
+                    val cm = requireContext().getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("Gaku Device Info", msg))
+                    Toast.makeText(requireContext(), "Copied device info to clipboard", Toast.LENGTH_SHORT).show()
+                }
+                .setNeutralButton("Open in Obtainium") { _, _ ->
+                    app.updateManager.openInObtainium()
+                }
+                .setNegativeButton("Close", null)
                 .show()
         }
 

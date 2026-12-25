@@ -44,4 +44,25 @@ object Furigana {
         if (drop.isEmpty()) return r
         return r.copy(lines = r.lines.filterIndexed { i, _ -> i !in drop })
     }
+
+    /**
+     * Checks whether [r] contains dense multi-line spacing where interline gaps are smaller
+     * than 35% of the average line thickness.
+     */
+    fun hasDenseLineSpacing(r: OcrResult): Boolean {
+        if (r.lines.size < 2) return false
+        for (i in 0 until r.lines.size - 1) {
+            val l1 = r.lines[i]
+            val l2 = r.lines[i + 1]
+            if (l1.vertical != l2.vertical) continue
+            val tm = (thickness(l1) + thickness(l2)) / 2f
+            val gap = if (!l1.vertical) {
+                l2.box.top - l1.box.bottom
+            } else {
+                l1.box.left - l2.box.right
+            }
+            if (gap < tm * 0.35f) return true
+        }
+        return false
+    }
 }

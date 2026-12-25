@@ -18,7 +18,9 @@ __pycache__/
 qa_artifacts/
 
 # Packaged APK outputs (distributed via GitHub Releases; keep dist/APK_GUIDE.md & dist/SHA256SUMS.txt)
+dist/**/*.apk
 dist/*.apk
+*.apk
 
 # Local tool caches, venvs, and host-compiled build artifacts
 tools/ocr_optimizer/out/

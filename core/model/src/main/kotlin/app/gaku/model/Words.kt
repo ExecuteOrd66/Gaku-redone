@@ -32,6 +32,8 @@ data class KanjiInfo(
     val grade: Int?,
     val jlpt: Int?,
     val freq: Int?,
+    val radical: String? = null,
+    val etymology: String? = null,
 )
 
 /**

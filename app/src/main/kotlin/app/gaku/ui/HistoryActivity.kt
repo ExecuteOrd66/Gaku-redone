@@ -33,6 +33,7 @@ class HistoryActivity : BaseActivity() {
     private fun load() {
         lifecycleScope.launch {
             val (history, words, outbox) = withContext(Dispatchers.IO) {
+                app.userDb.pruneOldScreenshots(app.settings.screenshotRetentionDays)
                 Triple(app.userDb.history(200), app.userDb.words(), app.userDb.pending(includeFailed = true))
             }
             scrollPage {
@@ -75,8 +76,26 @@ class HistoryActivity : BaseActivity() {
                 if (history.isEmpty()) card { text("Nothing read yet.", 14f, color = context.ink2()) }
                 history.forEach { h ->
                     card {
+                        val bytes = h.screenshotBytes
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val bmp = runCatching {
+                                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            }.getOrNull()
+                            if (bmp != null) {
+                                val iv = android.widget.ImageView(context).apply {
+                                    setImageBitmap(bmp)
+                                    adjustViewBounds = true
+                                    maxHeight = px(220)
+                                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                                    clipToOutline = true
+                                    setPadding(0, 0, 0, px(8))
+                                }
+                                addView(iv)
+                            }
+                        }
                         text(h.text, 18f).apply { setLineSpacing(0f, 1.45f) }
-                        text("${ago(h.timestamp)} · ${h.backend} · ${h.ms} ms", 11f, color = context.ink2())
+                        val sizeTag = if (bytes != null) " · ${bytes.size / 1024} KB" else ""
+                        text("${ago(h.timestamp)} · ${h.backend} · ${h.ms} ms$sizeTag", 11f, color = context.ink2())
                     }.apply {
                         (parent as View).setOnClickListener { startActivity(Intent(this@HistoryActivity, LookupActivity::class.java).putExtra(Intent.EXTRA_TEXT, h.text)) }
                     }

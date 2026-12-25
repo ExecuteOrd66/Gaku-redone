@@ -16,6 +16,7 @@ enum class RescanPauseReason {
     OWN_UI,
     HIDDEN,
     OCR_RUNNING,
+    OVERLAY_OVERLAP,
 }
 
 enum class RescanState(val code: Int, val label: String) {
@@ -118,7 +119,10 @@ class AutoRescanController(
         }
     }
 
-    fun setPauseReason(reason: RescanPauseReason, active: Boolean) = synchronized(lock) {
+    private val activeOverlayBounds = ArrayList<Rect>()
+    private val currentCropRect = Rect()
+
+    private fun setPauseReasonLocked(reason: RescanPauseReason, active: Boolean) {
         val wasPaused = pauseReasons.isNotEmpty()
         if (active) pauseReasons.add(reason) else pauseReasons.remove(reason)
         val nowPaused = pauseReasons.isNotEmpty()
@@ -137,6 +141,72 @@ class AutoRescanController(
             }
         }
     }
+
+    fun setPauseReason(reason: RescanPauseReason, active: Boolean) = synchronized(lock) {
+        setPauseReasonLocked(reason, active)
+    }
+
+    /**
+     * Updates known active overlay elements (popups, drawers, floating toolbars).
+     * If any overlaps the current crop ROI, auto-rescan is silently paused with [RescanPauseReason.OVERLAY_OVERLAP].
+     */
+    fun updateOverlayBounds(bounds: List<Rect>) = synchronized(lock) {
+        activeOverlayBounds.clear()
+        activeOverlayBounds.addAll(bounds)
+        if (!currentCropRect.isEmpty) {
+            val overlaps = hasOverlayOverlapLocked(currentCropRect)
+            setPauseReasonLocked(RescanPauseReason.OVERLAY_OVERLAP, overlaps)
+        }
+    }
+
+    /**
+     * Checks if any active overlay element overlaps the given crop region.
+     * Silently pauses or unpauses auto-rescan accordingly, preventing rescan loops.
+     */
+    fun checkAndPauseForOverlayOverlap(cropRect: Rect, bounds: List<Rect>): Boolean = synchronized(lock) {
+        currentCropRect.set(cropRect)
+        activeOverlayBounds.clear()
+        activeOverlayBounds.addAll(bounds)
+        val overlaps = hasOverlayOverlapLocked(cropRect)
+        setPauseReasonLocked(RescanPauseReason.OVERLAY_OVERLAP, overlaps)
+        return overlaps
+    }
+
+    data class OverlayBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val isValid: Boolean get() = right > left && bottom > top
+        fun intersects(other: OverlayBox): Boolean =
+            left < other.right && other.left < right && top < other.bottom && other.top < bottom
+    }
+
+    private fun hasOverlayOverlapLocked(cropRect: Rect): Boolean {
+        val c = OverlayBox(cropRect.left, cropRect.top, cropRect.right, cropRect.bottom)
+        if (!c.isValid || activeOverlayBounds.isEmpty()) return false
+        for (r in activeOverlayBounds) {
+            val b = OverlayBox(r.left, r.top, r.right, r.bottom)
+            if (b.isValid && c.intersects(b)) return true
+        }
+        return false
+    }
+
+    fun hasOverlayOverlapBoxes(cropBox: OverlayBox, boxes: List<OverlayBox>): Boolean {
+        if (!cropBox.isValid || boxes.isEmpty()) return false
+        for (b in boxes) {
+            if (b.isValid && cropBox.intersects(b)) return true
+        }
+        return false
+    }
+
+    fun checkAndPauseForOverlayOverlapBoxes(cropBox: OverlayBox, boxes: List<OverlayBox>): Boolean = synchronized(lock) {
+        val overlaps = hasOverlayOverlapBoxes(cropBox, boxes)
+        setPauseReasonLocked(RescanPauseReason.OVERLAY_OVERLAP, overlaps)
+        return overlaps
+    }
+
+    fun hasOverlayOverlap(cropRect: Rect, bounds: List<Rect> = synchronized(lock) { activeOverlayBounds.toList() }): Boolean =
+        hasOverlayOverlapBoxes(
+            OverlayBox(cropRect.left, cropRect.top, cropRect.right, cropRect.bottom),
+            bounds.map { OverlayBox(it.left, it.top, it.right, it.bottom) }
+        )
 
     fun reset(clearDedup: Boolean = true) = synchronized(lock) {
         if (nativeHandle != 0L) {
@@ -236,6 +306,12 @@ class AutoRescanController(
     ): RescanFrameDecision? = synchronized(lock) {
         if (pauseReasons.isNotEmpty()) return null
         if (roiW < 4 || roiH < 4 || imgW <= 0 || imgH <= 0) return null
+
+        currentCropRect.set(roiX, roiY, roiX + roiW, roiY + roiH)
+        if (hasOverlayOverlapLocked(currentCropRect)) {
+            setPauseReasonLocked(RescanPauseReason.OVERLAY_OVERLAP, true)
+            return null
+        }
 
         if (enforceAdaptiveThrottle && lastSampledNs > 0L) {
             val minIntervalNs = lastRecommendedPollMs * 1_000_000L

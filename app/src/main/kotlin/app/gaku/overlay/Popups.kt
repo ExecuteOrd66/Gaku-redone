@@ -86,14 +86,20 @@ class WordPopup(
     val isShowing: Boolean get() = detail.isAttachedToWindow
     val word: ParsedWord? get() = detail.word
 
-    private fun maxW(): Int { val (sw, _) = Overlay.screenSize(ctx); return min(sw - ctx.dpi(16), ctx.dpi(392)) }
-    private fun maxH(): Int = (Overlay.screenSize(ctx).second * 0.64f).toInt()
+    private fun scale(): Float = runCatching { app.gaku.GakuApp.instance.settings.popupScale }.getOrDefault(1f)
+    private fun maxW(): Int {
+        val (sw, _) = Overlay.screenSize(ctx)
+        val s = scale()
+        return min(sw - ctx.dpi(12), (ctx.dpi(376) * s).toInt())
+    }
+    private fun maxH(): Int = (Overlay.screenSize(ctx).second * 0.65f * scale()).toInt()
 
     fun show(word: ParsedWord, anchorRect: Rect, avoidRect: Rect?) {
         val t0 = System.nanoTime()
         anchor = anchorRect; avoid = avoidRect
         val cached = runCatching { CardCache.peek(word) != null }.getOrNull()
-        detail.bind(word, (Overlay.screenSize(ctx).second * 0.34f).toInt())
+        detail.scaleFactor = scale()
+        detail.bind(word, (Overlay.screenSize(ctx).second * 0.35f * scale()).toInt())
         TapLatency.bound(word.lemma, cached)
         val t1 = System.nanoTime()
         val wasShowing = isShowing

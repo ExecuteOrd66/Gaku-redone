@@ -77,3 +77,18 @@ edfbf081d4f8a9e4b4664424afab30f87f135ed86d502f0771bb5639fbee6db1  gaku-redone-st
 abbb00b660974c6ae3a9d1cb03d7e9720889f2c78ec374c2f6750487d9a2960a  gaku-redone-standard-universal.apk
 f75069b18538a0420b0cf65396409e89113692166bc2caceb63846875e7ad211  gaku-redone-huawei-kirin-arm64-v8a.apk
 ```
+
+## Automatic Updates via Obtainium
+
+Gaku-redone releases are fully compatible with **[Obtainium](https://obtainium.imranr.dev/)**:
+- **1-Tap Setup**: Open `obtainium://app/https://github.com/ExecuteOrd66/Gaku-redone`
+- **Auto-Detection**: Standardized naming (`Gaku-v{version}-{abi}.apk` / `Gaku-v{version}-universal.apk`) allows Obtainium to automatically download the correct ABI matching your device.
+
+## In-App BSDIFF Delta Updates
+
+Gaku-redone includes a streaming **BSDIFF40 delta update engine** (`BspatchEngine`):
+- Download tiny delta patches (typically **2–4 MB** instead of 60+ MB full APK).
+- High performance, constant-memory O(1) streaming patch application in 64 KB buffers.
+- SHA-256 verification guarantees byte-identical reconstruction before launching the Android PackageInstaller via FileProvider.
+- Check anytime from **Settings → Updates & About → Check for updates**.
+- Generate patches for releases using `python3 tools/make_delta_patch.py`.

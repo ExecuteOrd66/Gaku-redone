@@ -1,0 +1,5 @@
+515080d5a2b1712abe0ac6ba4c8505a06c6a237ddb45ef8d145eed4ce1eda992  Gaku-v3.0.0-alpha3-arm64-v8a.apk
+21a8a95c6482688eb9f1d2abc55f82d456f5a9940826fcde70e7511a7f5d171e  Gaku-v3.0.0-alpha3-armeabi-v7a.apk
+2edfe2021a00f927d1489523846e82dd284f4d93ddfad3ea9deb8ef13b915ae4  Gaku-v3.0.0-alpha3-huawei-arm64-v8a.apk
+f1a6f16817e97f24f2363ebd9f91aa457dc817257ae182e4c3260d9b343c4348  Gaku-v3.0.0-alpha3-universal.apk
+14fa9850109183f092474da6c10388f6f9cb45f68f28cc4d4f3ea8c6e9ddccce  Gaku-v3.0.0-alpha3-x86_64.apk

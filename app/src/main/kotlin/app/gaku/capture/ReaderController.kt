@@ -126,6 +126,7 @@ class ReaderController(
     private var lastComprehension: ComprehensionSnapshot? = null
     @Volatile private var lastCropBitmap: Bitmap? = null
     @Volatile private var lastCropJpeg: ByteArray? = null
+    @Volatile private var lastFullScreenshotBytes: ByteArray? = null
     @Volatile private var isSpeaking = false
     @Volatile private var cachedInnerRect = Rect()
     @Volatile private var cachedScreenSize = Overlay.screenSize(ctx)
@@ -180,6 +181,7 @@ class ReaderController(
                 when (st) {
                     is TtsStatus.FallbackNotice -> toast(st.reason)
                     is TtsStatus.MissingVoiceData -> toast("Japanese TTS voice missing — install in Settings → Auto-TTS")
+                    is TtsStatus.Error -> toast("TTS playback error: ${st.message}")
                     else -> Unit
                 }
             }
@@ -347,6 +349,9 @@ class ReaderController(
 
         app.lastRescanTelemetry = autoRescan.telemetrySnapshot()
         window.post {
+            if (popup.isShowing || candidates.isShowing || heliumSheet.isShowing || logDrawer.isShowing || autoRescan.isPaused) {
+                return@post
+            }
             toolbar.updateAutoRescan(settings.autoRescanEnabled, decision.state)
             if (decision.shouldTriggerOcr) {
                 runOcr(fromAutoRescan = true)
@@ -389,9 +394,9 @@ class ReaderController(
 
     // ------------------------------------------------------------------------------------------------- OCR
 
-    fun runOcr(fromAutoRescan: Boolean = false) {
+    fun runOcr(fromAutoRescan: Boolean = false, speakOnSuccess: Boolean = false) {
         if (ocrJob?.isActive == true) return
-        if (fromAutoRescan && (settings.freezeFrame || !settings.autoRescanEnabled)) return
+        if (fromAutoRescan && (settings.freezeFrame || !settings.autoRescanEnabled || popup.isShowing || candidates.isShowing || heliumSheet.isShowing || logDrawer.isShowing || autoRescan.isPaused)) return
         val capturer = capturerProvider() ?: run {
             if (!fromAutoRescan) toast("Screen capture is not running")
             return
@@ -432,6 +437,10 @@ class ReaderController(
                     if (!fromAutoRescan) toast("Capture box is off-screen")
                     return@launch
                 }
+                val fullScreenshot = if (settings.captureFullScreenshot) {
+                    ScreenshotCompressor.compress(full, settings.screenshotQuality).first
+                } else null
+                lastFullScreenshotBytes = fullScreenshot
                 val bmp = Bitmap.createBitmap(full, crop.left, crop.top, crop.width(), crop.height())
                 if (bmp !== full) full.recycle()
 
@@ -469,16 +478,18 @@ class ReaderController(
                 val comp = lastComprehension
                 val cropCopy = lastCropBitmap
                 withContext(Dispatchers.IO) {
-                    app.userDb.addHistory(result.text, result.backend, ms)
+                    app.userDb.addHistory(result.text, result.backend, ms, fullScreenshot, settings.screenshotRetentionDays)
                     if (comp != null) {
-                        app.immersion.recordSessionLine(result.text, comp, cropCopy, result.backend)
+                        app.immersion.recordSessionLine(result.text, comp, cropCopy, result.backend, fullScreenshot)
                     }
                 }
                 toolbar.updateLogCount(app.immersion.sessionLines().size)
 
                 // Trigger Auto-TTS on new OCR line (debounced, deduped, QUEUE_FLUSH interrupt)
                 val ttsCfg = settings.toTtsConfig()
-                if (ttsCfg.autoSpeakOnOcr) {
+                if (speakOnSuccess) {
+                    speakNow(result.text)
+                } else if (ttsCfg.autoSpeakOnOcr) {
                     app.tts.onOcrTextChanged(result.text, ttsCfg)
                 }
             } catch (e: Exception) {
@@ -513,6 +524,7 @@ class ReaderController(
         lastCropBitmap?.let { if (!it.isRecycled) it.recycle() }
         lastCropBitmap = null
         lastCropJpeg = null
+        lastFullScreenshotBytes = null
     }
 
     private suspend fun reparse() {
@@ -564,16 +576,27 @@ class ReaderController(
             } else {
                 emptyList()
             }
-            val vertical = r.charAt(os)?.let { r.lines[it.first].vertical } ?: false
+            val locFirst = r.charAt(os)
+            val vertical = locFirst?.let { r.lines[it.first].vertical } ?: false
+            val lineIdx = locFirst?.first ?: 0
             val st = app.immersion.effectiveState(w)
             val is1T = comp.isOneTarget && oneTargetLemma != null && w.lemma.ifEmpty { w.surface } == oneTargetLemma
+
+            val wordWithPitch = if (w.pitchAccents.isEmpty() && w.reading.isNotEmpty()) {
+                val queried = runCatching { app.dictionary.pitch(w.lemma, w.reading) }.getOrDefault(emptyList())
+                if (queried.isNotEmpty()) w.copy(pitchAccents = queried) else w
+            } else {
+                w
+            }
+
             OverlayWord(
-                word = w,
+                word = wordWithPitch,
                 boxes = boxes.map { localBox(it) },
                 vertical = vertical,
                 immersionState = st,
                 isOneTarget = is1T,
                 charBoxes = charBoxes,
+                lineIndex = lineIdx,
             )
         }
         val thr = settings.correctThreshold
@@ -628,11 +651,12 @@ class ReaderController(
             return
         }
         val text = ocr?.text?.trim().orEmpty()
-        if (text.isEmpty()) {
-            toast("No text captured yet")
-            return
+        if (text.isNotEmpty()) {
+            speakNow(text)
+        } else {
+            toast("Reading box…")
+            runOcr(fromAutoRescan = false, speakOnSuccess = true)
         }
-        speakNow(text)
     }
 
     override fun onExplainSentence() {
@@ -642,12 +666,13 @@ class ReaderController(
             return
         }
         popup.hide(); candidates.hide(); logDrawer.hide()
-        heliumSheet.show(sentence = text, selectedWord = null, cropJpeg = lastCropJpeg)
+        heliumSheet.show(sentence = text, selectedWord = null, cropJpeg = lastFullScreenshotBytes ?: lastCropJpeg)
         updatePopupPause()
     }
 
     override fun onOpenSentenceLog() {
         popup.hide(); candidates.hide(); heliumSheet.hide()
+        autoRescan.setPauseReason(RescanPauseReason.POPUP_OPEN, true)
         logDrawer.show(
             entries = app.immersion.sessionLines(),
             sessionAvgPct = app.immersion.sessionComprehensionPct(),
@@ -665,10 +690,15 @@ class ReaderController(
     override fun onDoubleTap() = runOcr(fromAutoRescan = false)
 
     override fun onWordTap(w: OverlayWord) {
+        window.setActiveLine(w.lineIndex)
         candidates.hide(); presets.hide(); heliumSheet.hide(); logDrawer.hide()
         // Record lookup count off UI thread so tap->visible latency remains <1ms
         scope.launch(Dispatchers.IO) { runCatching { app.immersion.recordLookup(w.word) } }
-        popup.show(w.word, screenRectOf(w), Overlay.screenRect(window))
+        val sent = sentenceFor(w.word)
+        val wordWithSent = if (sent.isNotBlank() && w.word.meta["sentence"] == null) {
+            w.word.copy(meta = w.word.meta + ("sentence" to sent))
+        } else w.word
+        popup.show(wordWithSent, screenRectOf(w), Overlay.screenRect(window))
     }
 
     override fun onCharLongPress(c: OverlayChar) {
@@ -844,7 +874,7 @@ class ReaderController(
         }
         val focus = word.lemma.ifEmpty { word.surface }
         popup.hide()
-        heliumSheet.show(sentence = sent, selectedWord = focus, cropJpeg = lastCropJpeg)
+        heliumSheet.show(sentence = sent, selectedWord = focus, cropJpeg = lastFullScreenshotBytes ?: lastCropJpeg)
         updatePopupPause()
     }
 

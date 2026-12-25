@@ -4,4 +4,8 @@
     <dimen name="gaku_gap">8dp</dimen>
     <dimen name="gaku_radius">18dp</dimen>
     <dimen name="gaku_radius_small">12dp</dimen>
+    <dimen name="gaku_popup_padding_h">12dp</dimen>
+    <dimen name="gaku_popup_padding_v">8dp</dimen>
+    <dimen name="gaku_popup_gap">6dp</dimen>
+    <dimen name="gaku_popup_radius">16dp</dimen>
 </resources>

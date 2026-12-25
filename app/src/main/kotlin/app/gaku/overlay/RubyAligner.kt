@@ -1,14 +1,34 @@
 package app.gaku.overlay
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import app.gaku.cards.Hatsuon
 import app.gaku.model.Kana
+import app.gaku.ui.Palette
 
 /**
  * A single furigana (ruby) span targeting characters `[startCharIdx, endCharIdxExclusive)` of `surface`.
+ * Enhanced with pitch accent pattern and category color.
  */
 data class RubySegment(
     val startCharIdx: Int,
     val endCharIdxExclusive: Int,
     val ruby: String,
+    val pitchPattern: Hatsuon.Pattern = Hatsuon.Pattern.UNKNOWN,
+    val pitchColor: Int = 0,
+)
+
+/**
+ * Spacing constraint informing furigana placement to prevent overlaps with adjacent lines.
+ */
+data class SpacingConstraint(
+    val hasLineAbove: Boolean = false,
+    val lineAboveBottom: Float = Float.NEGATIVE_INFINITY,
+    val hasLineRight: Boolean = false,
+    val lineRightLeft: Float = Float.POSITIVE_INFINITY,
+    val isActiveLine: Boolean = true,
+    val isDense: Boolean = false,
 )
 
 /**
@@ -17,10 +37,30 @@ data class RubySegment(
  * Aligns dictionary or surface readings strictly onto the kanji runs of `surface`,
  * stripping leading kana, inner okurigana anchors, and conjugated verb/adjective endings
  * so furigana floats directly over (or to the right of, in tategaki) the target kanji.
+ *
+ * Features:
+ * - Pitch accent category coloring (Atamadaka: red, Nakadaka: orange, Odaka: green, Heiban: blue)
+ * - Multi-line dense sentence vertical spacing constraints & active-line focus
+ * - Experimental raster text pitch accent recoloring with glyph shrink
  */
 object RubyAligner {
 
     private data class Run(val start: Int, val end: Int, val isKanji: Boolean)
+
+    /**
+     * Pitch accent category colors:
+     * - Atamadaka (頭高, accent 1): Red
+     * - Nakadaka (中高, accent 2..n-1): Orange
+     * - Odaka (尾高, accent n): Green
+     * - Heiban (平板, accent 0): Blue
+     */
+    fun pitchColor(pattern: Hatsuon.Pattern, dark: Boolean = true): Int = when (pattern) {
+        Hatsuon.Pattern.ATAMADAKA -> if (dark) 0xFFFF5A43.toInt() else Palette.VERMILION
+        Hatsuon.Pattern.NAKADAKA -> if (dark) 0xFFFF9800.toInt() else 0xFFE67E22.toInt()
+        Hatsuon.Pattern.ODAKA -> if (dark) 0xFF66BB6A.toInt() else Palette.MATCHA
+        Hatsuon.Pattern.HEIBAN -> if (dark) 0xFF5C6BC0.toInt() else Palette.INDIGO
+        Hatsuon.Pattern.UNKNOWN -> if (dark) Palette.NIGHT_INK else Palette.INK
+    }
 
     /**
      * Returns kanji-only [RubySegment] spans indexed into [surface].
@@ -33,11 +73,32 @@ object RubyAligner {
      *   (e.g. `食べ物`/`たべもの` → `[0..1:"た", 2..3:"もの"]`, `お母さん`/`おかあさん` → `[1..2:"かあ"]`).
      * - Pure kanji compounds, iteration marks (`々`), and counter markers (`ヶ`, `ヵ`) inside kanji runs.
      * - Safe fallback spanning strictly `[firstKanji..lastKanji]` (never covering trailing kana).
+     * - Pitch accent category determination and coloring.
      */
-    fun align(surface: String, lemma: String, reading: String): List<RubySegment> {
+    fun align(
+        surface: String,
+        lemma: String,
+        reading: String,
+        pitchAccents: List<Int> = emptyList(),
+        dark: Boolean = true,
+    ): List<RubySegment> {
         val cleanReading = reading.trim()
         if (surface.isEmpty() || cleanReading.isEmpty()) return emptyList()
 
+        val pattern = if (pitchAccents.isNotEmpty()) {
+            Hatsuon.info(cleanReading.ifEmpty { surface }, pitchAccents.first()).pattern
+        } else {
+            Hatsuon.Pattern.UNKNOWN
+        }
+        val pColor = if (pattern != Hatsuon.Pattern.UNKNOWN) pitchColor(pattern, dark) else 0
+
+        val raw = alignInternal(surface, lemma, cleanReading)
+        if (raw.isEmpty()) return raw
+        if (pColor == 0 && pattern == Hatsuon.Pattern.UNKNOWN) return raw
+        return raw.map { it.copy(pitchPattern = pattern, pitchColor = pColor) }
+    }
+
+    private fun alignInternal(surface: String, lemma: String, cleanReading: String): List<RubySegment> {
         val surfaceMask = classifyKanjiMask(surface)
         if (!surfaceMask.any { it }) return emptyList()
 
@@ -291,5 +352,153 @@ object RubyAligner {
         val trimmed = reading.substring(rStart, rEnd)
         if (trimmed.isEmpty()) return emptyList()
         return listOf(RubySegment(firstKanji, lastKanji + 1, trimmed))
+    }
+
+    /**
+     * Determines whether furigana for [targetRect] should be rendered based on line spacing constraints.
+     * Prevents ruby badges from blocking the scanned characters on the line above in multi-line dense text.
+     *
+     * In dense multi-line text where the vertical clearance to the line above is smaller than the badge
+     * height, ruby is rendered strictly for the active focused line, preventing occlusion of the text above.
+     */
+    fun shouldRenderRuby(
+        targetRect: RectF,
+        vertical: Boolean,
+        constraint: SpacingConstraint,
+        estimatedPillHeight: Float,
+        estimatedPillWidth: Float,
+        minClearance: Float = 2f,
+    ): Boolean {
+        if (!vertical) {
+            if (!constraint.hasLineAbove) return true
+            val clearance = targetRect.top - constraint.lineAboveBottom
+            if (clearance < estimatedPillHeight + minClearance) {
+                return constraint.isActiveLine
+            }
+            return true
+        } else {
+            if (!constraint.hasLineRight) return true
+            val clearance = constraint.lineRightLeft - targetRect.right
+            if (clearance < estimatedPillWidth + minClearance) {
+                return constraint.isActiveLine
+            }
+            return true
+        }
+    }
+
+    /**
+     * Clamps the horizontal ruby vertical position so it never overlaps the line above.
+     */
+    fun clampHorizontalRubyTop(
+        preferredTop: Float,
+        pillH: Float,
+        constraint: SpacingConstraint,
+        minMargin: Float = 1.5f,
+    ): Pair<Float, Float> {
+        var top = preferredTop
+        var bottom = top + pillH
+        if (constraint.hasLineAbove) {
+            val safeTop = constraint.lineAboveBottom + minMargin
+            if (top < safeTop) {
+                top = safeTop
+                bottom = top + pillH
+            }
+        }
+        return top to bottom
+    }
+
+    /**
+     * Clamps the vertical ruby horizontal position so it never overlaps the line to the right.
+     */
+    fun clampVerticalRubyLeft(
+        preferredLeft: Float,
+        pillW: Float,
+        constraint: SpacingConstraint,
+        minMargin: Float = 1.5f,
+    ): Pair<Float, Float> {
+        var left = preferredLeft
+        var right = left + pillW
+        if (constraint.hasLineRight) {
+            val safeRight = constraint.lineRightLeft - minMargin
+            if (right > safeRight) {
+                right = safeRight
+                left = right - pillW
+            }
+        }
+        return left to right
+    }
+
+    /**
+     * Experimental mode: raster text pitch accent recoloring with glyph shrink.
+     *
+     * Colors text according to pitch accent category (Atamadaka: red, Nakadaka: orange,
+     * Odaka: green, Heiban: blue). Uses a glyph shrink factor (default 0.85f) to ensure
+     * the recolored glyph sits slightly inside the detected character bounds, so that
+     * the underlying raster text provides a crisp, high-contrast dark outline around the
+     * recolored character without inflating stroke thickness.
+     */
+    fun drawRasterPitchGlyph(
+        canvas: Canvas,
+        char: Char,
+        charBox: RectF,
+        pitchColor: Int,
+        shrinkFactor: Float = 0.85f,
+        paint: Paint,
+    ) {
+        if (char.isWhitespace() || charBox.isEmpty) return
+        val baseSize = minOf(charBox.width(), charBox.height())
+        if (baseSize <= 1f) return
+
+        val oldColor = paint.color
+        val oldSize = paint.textSize
+        val oldAlign = paint.textAlign
+        val oldStyle = paint.style
+
+        paint.color = pitchColor
+        paint.textSize = baseSize * shrinkFactor
+        paint.textAlign = Paint.Align.CENTER
+        paint.style = Paint.Style.FILL
+
+        val cx = charBox.centerX()
+        val cy = charBox.centerY()
+        val fm = paint.fontMetrics
+        val baseline = cy - (fm.ascent + fm.descent) / 2f
+
+        canvas.save()
+        canvas.scale(shrinkFactor, shrinkFactor, cx, cy)
+        canvas.drawText(char.toString(), cx, baseline, paint)
+        canvas.restore()
+
+        paint.color = oldColor
+        paint.textSize = oldSize
+        paint.textAlign = oldAlign
+        paint.style = oldStyle
+    }
+
+    /**
+     * Batch recolors text characters across all words in the view using glyph shrink.
+     */
+    fun drawRasterPitchRecoloring(
+        canvas: Canvas,
+        words: List<OverlayWord>,
+        paint: Paint,
+        shrinkFactor: Float = 0.85f,
+    ) {
+        for (ow in words) {
+            if (!ow.word.isLookupable || ow.charBoxes.isEmpty()) continue
+            val pattern = if (ow.word.pitchAccents.isNotEmpty()) {
+                Hatsuon.info(ow.word.reading.ifEmpty { ow.word.surface }, ow.word.pitchAccents.first()).pattern
+            } else {
+                Hatsuon.Pattern.UNKNOWN
+            }
+            if (pattern == Hatsuon.Pattern.UNKNOWN) continue
+            val color = pitchColor(pattern, dark = true)
+            val text = ow.word.surface
+            for (i in text.indices) {
+                if (i >= ow.charBoxes.size) break
+                val cBox = ow.charBoxes[i]
+                drawRasterPitchGlyph(canvas, text[i], cBox, color, shrinkFactor, paint)
+            }
+        }
     }
 }

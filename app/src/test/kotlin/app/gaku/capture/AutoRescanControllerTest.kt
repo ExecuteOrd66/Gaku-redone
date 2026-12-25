@@ -157,4 +157,32 @@ class AutoRescanControllerTest {
         assertEquals(3L, ctrl.telemetrySnapshot().dedupsSkipped)
         ctrl.close()
     }
+
+    @Test
+    fun ignoresRescanWhenOverlayOverlapsCropRegion() {
+        val ctrl = AutoRescanController(staticMs = 100, cooldownMs = 100, useNativeIfAvailable = false)
+        val w = 128
+        val h = 64
+        val rowStride = w * 4
+        val frame = makeRgbaFrame(w, h, fillLuma = 30)
+
+        val crop = AutoRescanController.OverlayBox(0, 0, 100, 50)
+        val popup = AutoRescanController.OverlayBox(50, 20, 120, 60)
+        val disjoint = AutoRescanController.OverlayBox(110, 55, 128, 64)
+
+        assertTrue(ctrl.hasOverlayOverlapBoxes(crop, listOf(popup)))
+        assertFalse(ctrl.hasOverlayOverlapBoxes(crop, listOf(disjoint)))
+
+        assertFalse(ctrl.checkAndPauseForOverlayOverlapBoxes(crop, listOf(disjoint)))
+        assertFalse(ctrl.isPaused)
+
+        assertTrue(ctrl.checkAndPauseForOverlayOverlapBoxes(crop, listOf(popup)))
+        assertTrue(ctrl.isPaused)
+        assertTrue(RescanPauseReason.OVERLAY_OVERLAP in ctrl.telemetrySnapshot().pausedReasons)
+        assertNull(ctrl.processFrame(frame, rowStride, 4, w, h, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top))
+
+        assertFalse(ctrl.checkAndPauseForOverlayOverlapBoxes(crop, emptyList()))
+        assertFalse(ctrl.isPaused)
+        ctrl.close()
+    }
 }

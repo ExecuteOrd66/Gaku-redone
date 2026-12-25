@@ -27,8 +27,8 @@ android {
         applicationId = "app.gaku.reader"
         minSdk = 28
         targetSdk = 36
-        versionCode = 201
-        versionName = "3.0.0-alpha2"
+        versionCode = 202
+        versionName = "3.0.0-alpha3"
 
         if (nativeCmakeFile.exists()) {
             externalNativeBuild {
@@ -138,6 +138,10 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+                it.systemProperty("robolectric.dependency.repo.id", "google-mirror")
+            }
         }
     }
 }
@@ -159,6 +163,22 @@ androidComponents {
             val offset = abiCodes[abi] ?: 0
             output.versionCode.set(baseCode * 10 + offset)
         }
+    }
+}
+
+// Obtainium & GitHub Release standard naming convention:
+// - standard: Gaku-v{version}-{abi}.apk / Gaku-v{version}-universal.apk
+// - huawei: Gaku-v{version}-huawei-arm64-v8a.apk
+android.applicationVariants.all {
+    val variant = this
+    val isHuawei = variant.flavorName == "huawei"
+    val isRelease = variant.buildType.name == "release"
+    outputs.all {
+        val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
+        val abi = output?.getFilter(com.android.build.OutputFile.ABI) ?: "universal"
+        val prefix = if (isHuawei && !variant.versionName.contains("huawei")) "huawei-" else ""
+        val buildSuffix = if (isRelease) "" else "-${variant.buildType.name}"
+        output?.outputFileName = "Gaku-v${variant.versionName}${buildSuffix}-${prefix}${abi}.apk"
     }
 }
 
@@ -189,6 +209,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.material)
+    implementation(libs.commons.compress)
+    implementation(libs.okhttp)
     implementation(libs.work)
     implementation(libs.coroutines.android)
 

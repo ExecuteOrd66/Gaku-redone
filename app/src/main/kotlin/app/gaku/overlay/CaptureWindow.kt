@@ -34,6 +34,7 @@ class OverlayWord(
     val immersionState: ImmersionState = ImmersionState.fromWordStatus(word.status),
     val isOneTarget: Boolean = false,
     val charBoxes: List<RectF> = emptyList(),
+    val lineIndex: Int = 0,
 )
 
 class OverlayChar(val line: Int, val index: Int, val box: RectF, val lowConfidence: Boolean, val corrected: Boolean)
@@ -82,11 +83,22 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         style = Paint.Style.FILL
         color = 0xCC15181D.toInt()
     }
+    private val furiStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(1f)
+    }
     private val furiTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Palette.NIGHT_INK
         textSize = context.dp(9.5f)
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
+    }
+    var activeLineIndex: Int = 0; private set
+    fun setActiveLine(line: Int) {
+        if (activeLineIndex != line) {
+            activeLineIndex = line
+            invalidate()
+        }
     }
     private val lowConf = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = context.dp(1.2f); color = 0xFFFFC107.toInt()
@@ -106,8 +118,36 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     private var downRawX = 0f; private var downRawY = 0f
     private var startX = 0; private var startY = 0; private var startW = 0; private var startH = 0
     private var snappedV = false; private var snappedH = false
+    private var snapGuideX = 0f; private var snapGuideY = 0f
     private val minSize = context.dpi(40)
-    private val gripR = context.dp(14f)
+
+    // Sleek, minimal corner handles that do not obstruct text or game content
+    private val cornerHandleRadius = context.dp(3.5f)
+    private val cornerHandlePad = context.dp(4.5f)
+    private val touchReach = context.dp(22f)
+
+    // Detected text bounding boxes from previous scan for edge snapping
+    private val lastScanWordBoxes = ArrayList<RectF>()
+    private val lastScanLineBoxes = ArrayList<RectF>()
+
+    // Snappy tap-and-hold timeout (reduced from Android default 500ms to feel responsive)
+    private val snappyLongPressMs = 230L
+    private var longPressTriggered = false
+    private var lastDownX = 0f
+    private var lastDownY = 0f
+    private var lastDownEvent: MotionEvent? = null
+    private val longPressRunnable = Runnable {
+        longPressTriggered = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        val c = charAt(lastDownX, lastDownY)
+        if (c != null) {
+            listener.onCharLongPress(c)
+        } else {
+            lastDownEvent?.let { beginDrag(1, it) }
+            listener.onLongPressEmpty()
+        }
+    }
+
     private val furiRect = RectF()
     private val kanjiRect = RectF()
     private val rubyRectPool = ArrayList<RectF>(16)
@@ -158,7 +198,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
     fun setBusy(b: Boolean) {
         busyAnim?.cancel(); busyAlpha = 1f
-        if (b) busyAnim = ValueAnimator.ofFloat(1f, 0.25f).apply {
+        if (b) busyAnim = ValueAnimator.ofFloat(1f, 0.45f).apply {
             duration = 450; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
             addUpdateListener { busyAlpha = it.animatedValue as Float; invalidate() }
             start()
@@ -171,10 +211,36 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         this.chars = chars
         this.wordRubySegments = words.map { ow ->
             if (ow.word.reading.isNotEmpty() && Kana.hasKanji(ow.word.surface)) {
-                RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading)
+                RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
             } else {
                 emptyList()
             }
+        }
+        // Record screen-coordinate bounding boxes of detected words and lines for snap grid logic
+        if (words.isNotEmpty()) {
+            lastScanWordBoxes.clear()
+            lastScanLineBoxes.clear()
+            val winRect = Overlay.screenRect(this)
+            for (ow in words) {
+                for (b in ow.boxes) {
+                    lastScanWordBoxes.add(RectF(b.left + winRect.left, b.top + winRect.top, b.right + winRect.left, b.bottom + winRect.top))
+                }
+            }
+            val isVert = words.any { it.vertical }
+            val sorted = if (isVert) {
+                lastScanWordBoxes.sortedWith(compareBy({ it.centerX() }, { it.top }))
+            } else {
+                lastScanWordBoxes.sortedWith(compareBy({ it.centerY() }, { it.left }))
+            }
+            val clusters = ArrayList<RectF>()
+            for (b in sorted) {
+                val match = clusters.firstOrNull { line ->
+                    if (isVert) abs(line.centerX() - b.centerX()) < context.dp(14f)
+                    else abs(line.centerY() - b.centerY()) < context.dp(14f)
+                }
+                if (match != null) match.union(b) else clusters.add(RectF(b))
+            }
+            lastScanLineBoxes.addAll(clusters)
         }
         invalidate()
     }
@@ -183,20 +249,39 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
     // ---------------------------------------------------------------------------------------------- drawing
 
+    private fun drawCornerHandles(canvas: Canvas, w: Float, h: Float) {
+        grip.alpha = (busyAlpha * 255).toInt().coerceAtLeast(180)
+        val pad = cornerHandlePad
+        val r = cornerHandleRadius
+        // Top-left (move grip) & Bottom-right (resize grip)
+        canvas.drawCircle(pad, pad, r, grip)
+        canvas.drawCircle(w - pad, h - pad, r, grip)
+        // Subtle accent corner dots at top-right and bottom-left to frame the crop region cleanly
+        grip.alpha = (grip.alpha * 0.5f).toInt()
+        canvas.drawCircle(w - pad, pad, r * 0.85f, grip)
+        canvas.drawCircle(pad, h - pad, r * 0.85f, grip)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        if (capturing) return // the screenshot must not contain our chrome
         val w = width.toFloat(); val h = height.toFloat()
         val half = border.strokeWidth / 2
-        canvas.drawRect(0f, 0f, w, h, fill)
-        border.alpha = (busyAlpha * 255).toInt()
+
+        // Keep crop frame and corners visible during active OCR scan
+        border.alpha = (busyAlpha * 255).toInt().coerceAtLeast(120)
         canvas.drawRect(half, half, w - half, h - half, border)
-        // grips
-        grip.alpha = 200
-        val gi = gripR * 0.75f
-        canvas.drawCircle(gi, gi, gripR * 0.6f, grip)
-        canvas.drawCircle(w - gi, h - gi, gripR * 0.6f, grip)
-        if (snappedV) canvas.drawLine(w / 2, 0f, w / 2, h, guide)
-        if (snappedH) canvas.drawLine(0f, h / 2, w, h / 2, guide)
+
+        // Sleek, shrunk corner handles/circles
+        drawCornerHandles(canvas, w, h)
+
+        // Do not draw chrome fills, guides, or text overlays into media projection capture
+        if (capturing) return
+
+        canvas.drawRect(0f, 0f, w, h, fill)
+
+        // Edge guide lines aligned to text lines / regions
+        if (snappedV) canvas.drawLine(snapGuideX, 0f, snapGuideX, h, guide)
+        if (snappedH) canvas.drawLine(0f, snapGuideY, w, snapGuideY, guide)
+
         // characters needing attention
         for (c in chars) {
             if (c.corrected) canvas.drawRect(c.box, corrected)
@@ -233,18 +318,45 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             }
         }
 
-        // Pass 2: Precision kanji-aligned furigana on top of chrome/underlines with anti-collision
+        // Pass 1.5: Experimental raster text pitch accent recoloring with glyph shrink
+        if (settings.experimentalRasterPitchRecolor) {
+            RubyAligner.drawRasterPitchRecoloring(canvas, words, furiTextPaint)
+        }
+
+        // Pass 2: Precision kanji-aligned furigana on top of chrome/underlines with anti-collision & pitch accent
         if (furiMode != FuriganaMode.OFF) {
             drawnRubyCount = 0
+            val lineBounds = chars.groupBy { it.line }.mapValues { (_, cl) ->
+                RectF(cl.minOf { it.box.left }, cl.minOf { it.box.top }, cl.maxOf { it.box.right }, cl.maxOf { it.box.bottom })
+            }
+            val isMultiLine = lineBounds.size > 1
             for (idx in words.indices) {
                 val ow = words[idx]
                 if (!ow.word.isLookupable || ow.boxes.isEmpty()) continue
                 if (!shouldDrawFurigana(ow, furiMode)) continue
                 val segs = wordRubySegments.getOrElse(idx) {
-                    RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading)
+                    RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
                 }
                 if (segs.isNotEmpty()) {
-                    drawFurigana(canvas, ow, segs, show1TGlow && ow.isOneTarget)
+                    val lineIdx = ow.lineIndex
+                    val lineAbove = if (isMultiLine) {
+                        lineBounds.filter { (li, b) -> li != lineIdx && b.bottom <= ow.boxes.first().top + context.dp(4f) }
+                            .values.maxByOrNull { it.bottom }
+                    } else null
+                    val lineRight = if (isMultiLine && ow.vertical) {
+                        lineBounds.filter { (li, b) -> li != lineIdx && b.left >= ow.boxes.first().right - context.dp(4f) }
+                            .values.minByOrNull { it.left }
+                    } else null
+
+                    val constraint = SpacingConstraint(
+                        hasLineAbove = lineAbove != null,
+                        lineAboveBottom = lineAbove?.bottom ?: Float.NEGATIVE_INFINITY,
+                        hasLineRight = lineRight != null,
+                        lineRightLeft = lineRight?.left ?: Float.POSITIVE_INFINITY,
+                        isActiveLine = (!isMultiLine || lineIdx == activeLineIndex || !settings.activeLineFuriganaFocus),
+                        isDense = isMultiLine,
+                    )
+                    drawFurigana(canvas, ow, segs, show1TGlow && ow.isOneTarget, constraint)
                 }
             }
         }
@@ -268,14 +380,15 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         ow: OverlayWord,
         segments: List<RubySegment>,
         hasOneTargetGlow: Boolean,
+        constraint: SpacingConstraint,
     ) {
         val wordBox = ow.boxes.firstOrNull() ?: return
         for (seg in segments) {
             if (!resolveKanjiRect(ow, wordBox, seg, kanjiRect)) continue
             if (ow.vertical) {
-                drawVerticalRuby(canvas, kanjiRect, seg.ruby, hasOneTargetGlow)
+                drawVerticalRuby(canvas, kanjiRect, seg, hasOneTargetGlow, constraint)
             } else {
-                drawHorizontalRuby(canvas, kanjiRect, seg.ruby, hasOneTargetGlow)
+                drawHorizontalRuby(canvas, kanjiRect, seg, hasOneTargetGlow, constraint)
             }
         }
     }
@@ -337,11 +450,20 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     private fun drawHorizontalRuby(
         canvas: Canvas,
         target: RectF,
-        rawRuby: String,
+        seg: RubySegment,
         hasOneTargetGlow: Boolean,
+        constraint: SpacingConstraint,
     ) {
-        val reading = rawRuby.take(12)
+        val reading = seg.ruby.take(12)
         if (reading.isEmpty()) return
+
+        // Color ruby text and pill outline according to pitch accent category
+        val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
+        furiTextPaint.color = pColor
+        furiStrokePaint.color = if (seg.pitchColor != 0 && settings.furiganaPitchColors) {
+            (seg.pitchColor and 0x00FFFFFF) or 0x66000000
+        } else 0
+
         val tw = furiTextPaint.measureText(reading)
         val fm = furiTextPaint.fontMetrics
         val th = fm.descent - fm.ascent
@@ -350,13 +472,19 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val pillW = tw + padH * 2f
         val pillH = th + padV * 2f
 
+        // Prevent ruby badges from blocking text line above in multi-line dense sentences
+        if (!RubyAligner.shouldRenderRuby(target, false, constraint, pillH, pillW, context.dp(2f))) {
+            return
+        }
+
         val margin = borderInset.toFloat() + context.dp(1.5f)
         val minLeft = margin
         val maxLeft = (width - margin - pillW).coerceAtLeast(minLeft)
 
         val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
-        val bottom = (target.top - context.dp(1.5f) - extraGlowGap).coerceAtLeast(margin + pillH)
-        val top = bottom - pillH
+        val prefBottom = (target.top - context.dp(1.5f) - extraGlowGap).coerceAtLeast(margin + pillH)
+        val prefTop = prefBottom - pillH
+        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(prefTop, pillH, constraint, context.dp(1.5f))
 
         var left = (target.centerX() - pillW / 2f).coerceIn(minLeft, maxLeft)
         val minGap = context.dp(2f)
@@ -382,6 +510,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val right = left + pillW
         furiRect.set(left, top, right, bottom)
         canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
+        if (furiStrokePaint.color != 0) {
+            canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiStrokePaint)
+        }
         canvas.drawText(reading, (left + right) / 2f, bottom - padV - fm.descent, furiTextPaint)
         recordDrawnRuby(left, top, right, bottom)
     }
@@ -389,11 +520,20 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     private fun drawVerticalRuby(
         canvas: Canvas,
         target: RectF,
-        rawRuby: String,
+        seg: RubySegment,
         hasOneTargetGlow: Boolean,
+        constraint: SpacingConstraint,
     ) {
-        val reading = rawRuby.take(12)
+        val reading = seg.ruby.take(12)
         if (reading.isEmpty()) return
+
+        // Color ruby text and pill outline according to pitch accent category
+        val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
+        furiTextPaint.color = pColor
+        furiStrokePaint.color = if (seg.pitchColor != 0 && settings.furiganaPitchColors) {
+            (seg.pitchColor and 0x00FFFFFF) or 0x66000000
+        } else 0
+
         val fm = furiTextPaint.fontMetrics
         val charStep = furiTextPaint.textSize * 1.08f
         var maxCharW = 0f
@@ -406,11 +546,16 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val pillW = maxCharW + padH * 2f
         val pillH = charStep * reading.length + padV * 2f
 
+        // Prevent ruby badges from blocking adjacent line in vertical dense text
+        if (!RubyAligner.shouldRenderRuby(target, true, constraint, pillH, pillW, context.dp(2f))) {
+            return
+        }
+
         val margin = borderInset.toFloat() + context.dp(1.5f)
         val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
         val maxLeft = (width - margin - pillW).coerceAtLeast(margin)
-        val left = (target.right + context.dp(2f) + extraGlowGap).coerceIn(margin, maxLeft)
-        val right = left + pillW
+        val prefLeft = (target.right + context.dp(2f) + extraGlowGap).coerceIn(margin, maxLeft)
+        val (left, right) = RubyAligner.clampVerticalRubyLeft(prefLeft, pillW, constraint, context.dp(1.5f))
 
         val minTop = margin
         val maxTop = (height - margin - pillH).coerceAtLeast(minTop)
@@ -438,6 +583,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val bottom = top + pillH
         furiRect.set(left, top, right, bottom)
         canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
+        if (furiStrokePaint.color != 0) {
+            canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiStrokePaint)
+        }
 
         val cx = (left + right) / 2f
         val midOffset = (fm.ascent + fm.descent) / 2f
@@ -476,6 +624,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val w = wordAt(e.x, e.y) ?: return false
             TapLatency.tap(e.downTime, e.eventTime)
+            setActiveLine(w.lineIndex)
             listener.onWordTap(w)
             return true
         }
@@ -483,13 +632,10 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             if (wordAt(e.x, e.y) == null) listener.onEmptyTap()
             return true
         }
-        override fun onLongPress(e: MotionEvent) {
-            val c = charAt(e.x, e.y)
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            if (c != null) listener.onCharLongPress(c)
-            else { beginDrag(1, e); listener.onLongPressEmpty() }
-        }
-    })
+    }).apply {
+        // Disabled standard 500ms longpress in favor of snappy 230ms tap-and-hold
+        setIsLongpressEnabled(false)
+    }
 
     fun wordAt(x: Float, y: Float): OverlayWord? {
         val slop = context.dp(4f)
@@ -504,6 +650,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         mode = m; downRawX = e.rawX; downRawY = e.rawY
         startX = params.x; startY = params.y; startW = params.width; startH = params.height
         clearContent()
+        onDragStateChangedListener?.invoke(true)
         listener.onDragStateChanged(true)
         listener.onBoxChanged(false)
     }
@@ -511,50 +658,172 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.pointerCount >= 3 && e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            removeCallbacks(longPressRunnable)
             listener.onThreeFingerTap(); return true
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mode = 0
-                val reach = gripR * 2.2f
-                if (hypot(e.x, e.y) < reach) beginDrag(1, e)
-                else if (hypot(width - e.x, height - e.y) < reach) beginDrag(2, e)
+                longPressTriggered = false
+                lastDownX = e.x; lastDownY = e.y
+                lastDownEvent?.recycle()
+                lastDownEvent = MotionEvent.obtain(e)
+
+                if (hypot(e.x, e.y) < touchReach) beginDrag(1, e)
+                else if (hypot(width - e.x, height - e.y) < touchReach) beginDrag(2, e)
+                else {
+                    postDelayed(longPressRunnable, snappyLongPressMs)
+                }
             }
-            MotionEvent.ACTION_MOVE -> if (mode != 0) {
-                val dx = (e.rawX - downRawX).toInt(); val dy = (e.rawY - downRawY).toInt()
-                if (mode == 1) { params.x = startX + dx; params.y = startY + dy; snap() }
-                else { params.width = max(minSize, startW + dx); params.height = max(minSize, startH + dy) }
-                clampToScreen()
-                Overlay.update(wm, this, params)
-                listener.onBoxMoved()
-                return true
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(e.x - lastDownX, e.y - lastDownY) > context.dp(6f)) {
+                    removeCallbacks(longPressRunnable)
+                }
+                if (mode != 0) {
+                    val dx = (e.rawX - downRawX).toInt(); val dy = (e.rawY - downRawY).toInt()
+                    if (mode == 1) {
+                        params.x = startX + dx; params.y = startY + dy
+                        snap()
+                    } else {
+                        params.width = max(minSize, startW + dx); params.height = max(minSize, startH + dy)
+                        snapResize()
+                    }
+                    clampToScreen()
+                    Overlay.update(wm, this, params)
+                    listener.onBoxMoved()
+                    return true
+                }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (mode != 0) {
-                val moved = abs(e.rawX - downRawX) + abs(e.rawY - downRawY) > context.dp(6f)
-                mode = 0; snappedV = false; snappedH = false
-                persist()
-                invalidate()
-                listener.onDragStateChanged(false)
-                listener.onBoxMoved()
-                if (moved) listener.onBoxChanged(true)
-                return true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                lastDownEvent?.recycle()
+                lastDownEvent = null
+                if (mode != 0) {
+                    val moved = abs(e.rawX - downRawX) + abs(e.rawY - downRawY) > context.dp(6f)
+                    mode = 0; snappedV = false; snappedH = false
+                    persist()
+                    invalidate()
+                    onDragStateChangedListener?.invoke(false)
+                    listener.onDragStateChanged(false)
+                    listener.onBoxMoved()
+                    if (moved) listener.onBoxChanged(true)
+                    return true
+                }
+                if (longPressTriggered) return true
             }
         }
         if (mode != 0) return true
         return detector.onTouchEvent(e)
     }
 
+    /**
+     * Aligns scan box edges to detected text lines / bounding boxes from previous scan with padding.
+     * Replaces center-snapping with text edge snapping.
+     */
     private fun snap() {
         snappedV = false; snappedH = false
         if (!settings.snapEnabled) return
+
         val (sw, sh) = Overlay.screenSize(context)
-        val t = context.dpi(14)
-        val cx = params.x + params.width / 2; val cy = params.y + params.height / 2
-        if (abs(cx - sw / 2) < t) { params.x = sw / 2 - params.width / 2; snappedV = true }
-        if (abs(cy - sh / 2) < t) { params.y = sh / 2 - params.height / 2; snappedH = true }
-        if (abs(params.x) < t) params.x = 0
-        if (abs(params.x + params.width - sw) < t) params.x = sw - params.width
-        if (abs(params.y) < t) params.y = 0
+        val threshold = context.dp(16f)
+        val pad = context.dp(7f)
+
+        val boxLeft = params.x.toFloat()
+        val boxRight = (params.x + params.width).toFloat()
+        val boxTop = params.y.toFloat()
+        val boxBottom = (params.y + params.height).toFloat()
+
+        val targets = if (lastScanLineBoxes.isNotEmpty()) lastScanLineBoxes else lastScanWordBoxes
+
+        var bestSnapX: Int? = null
+        var bestDiffX = threshold
+        var guideX = 0f
+
+        var bestSnapY: Int? = null
+        var bestDiffY = threshold
+        var guideY = 0f
+
+        for (target in targets) {
+            val targetLeft = target.left - pad
+            val targetRight = target.right + pad
+            val targetTop = target.top - pad
+            val targetBottom = target.bottom + pad
+
+            // Left edge alignment
+            val dL = abs(boxLeft - targetLeft)
+            if (dL < bestDiffX) {
+                bestDiffX = dL
+                bestSnapX = targetLeft.toInt()
+                guideX = 0f
+            }
+            // Right edge alignment
+            val dR = abs(boxRight - targetRight)
+            if (dR < bestDiffX) {
+                bestDiffX = dR
+                bestSnapX = (targetRight - params.width).toInt()
+                guideX = width.toFloat()
+            }
+
+            // Top edge alignment
+            val dT = abs(boxTop - targetTop)
+            if (dT < bestDiffY) {
+                bestDiffY = dT
+                bestSnapY = targetTop.toInt()
+                guideY = 0f
+            }
+            // Bottom edge alignment
+            val dB = abs(boxBottom - targetBottom)
+            if (dB < bestDiffY) {
+                bestDiffY = dB
+                bestSnapY = (targetBottom - params.height).toInt()
+                guideY = height.toFloat()
+            }
+        }
+
+        if (bestSnapX != null) {
+            params.x = bestSnapX
+            snappedV = true
+            snapGuideX = guideX
+        }
+        if (bestSnapY != null) {
+            params.y = bestSnapY
+            snappedH = true
+            snapGuideY = guideY
+        }
+
+        // Screen edge snapping
+        if (abs(params.x) < threshold) { params.x = 0; snappedV = true; snapGuideX = 0f }
+        if (abs(params.x + params.width - sw) < threshold) { params.x = sw - params.width; snappedV = true; snapGuideX = width.toFloat() }
+        if (abs(params.y) < threshold) { params.y = 0; snappedH = true; snapGuideY = 0f }
+    }
+
+    private fun snapResize() {
+        snappedV = false; snappedH = false
+        if (!settings.snapEnabled) return
+
+        val threshold = context.dp(16f)
+        val pad = context.dp(7f)
+
+        val boxRight = (params.x + params.width).toFloat()
+        val boxBottom = (params.y + params.height).toFloat()
+
+        val targets = if (lastScanLineBoxes.isNotEmpty()) lastScanLineBoxes else lastScanWordBoxes
+
+        for (target in targets) {
+            val targetRight = target.right + pad
+            val targetBottom = target.bottom + pad
+
+            if (abs(boxRight - targetRight) < threshold) {
+                params.width = (targetRight - params.x).toInt().coerceAtLeast(minSize)
+                snappedV = true
+                snapGuideX = width.toFloat()
+            }
+            if (abs(boxBottom - targetBottom) < threshold) {
+                params.height = (targetBottom - params.y).toInt().coerceAtLeast(minSize)
+                snappedH = true
+                snapGuideY = height.toFloat()
+            }
+        }
     }
 
     fun clampToScreen() {
@@ -581,6 +850,8 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     }
 
     companion object {
+        var onDragStateChangedListener: ((Boolean) -> Unit)? = null
+
         /** Converts an OCR box (crop pixel coords) to local view coords given the crop's screen origin. */
         fun toLocal(b: Box, cropLeft: Int, cropTop: Int, view: Rect, scaleX: Float = 1f, scaleY: Float = 1f) =
             RectF(b.left / scaleX + cropLeft - view.left, b.top / scaleY + cropTop - view.top, b.right / scaleX + cropLeft - view.left, b.bottom / scaleY + cropTop - view.top)

@@ -284,9 +284,17 @@ class HeliumExplainClient(
                     addProperty("type", "text")
                     addProperty("text", userPrompt)
                 }
+                val mime = when {
+                    cropBytes.size >= 12 && cropBytes[0] == 'R'.code.toByte() && cropBytes[1] == 'I'.code.toByte() &&
+                        cropBytes[8] == 'W'.code.toByte() && cropBytes[9] == 'E'.code.toByte() -> "image/webp"
+                    cropBytes.size >= 12 && cropBytes[4] == 'f'.code.toByte() && cropBytes[5] == 't'.code.toByte() &&
+                        cropBytes[8] == 'a'.code.toByte() && cropBytes[9] == 'v'.code.toByte() -> "image/avif"
+                    cropBytes.size >= 4 && (cropBytes[0].toInt() and 0xFF == 0x89) -> "image/png"
+                    else -> "image/jpeg"
+                }
                 val imagePart = JsonObject().apply {
                     addProperty("type", "image")
-                    addProperty("mime_type", "image/jpeg")
+                    addProperty("mime_type", mime)
                     addProperty("data", Base64.getEncoder().encodeToString(cropBytes))
                 }
                 val content = JsonArray().apply {

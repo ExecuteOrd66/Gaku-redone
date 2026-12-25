@@ -24,8 +24,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import app.gaku.GakuApp
+import app.gaku.R
 import app.gaku.cards.CardKit
 import app.gaku.cards.Hatsuon
+import app.gaku.cards.KanjiEtymology
+import app.gaku.cards.PitchGraphView
 import app.gaku.cards.StrokeOrderView
 import app.gaku.dictionary.Dictionary
 import app.gaku.engine.FrequencyStars
@@ -95,15 +98,18 @@ private class ChipSpan(private val bg: Int, private val fg: Int, private val siz
 
 /**
  * Definition card used by the overlay popup (dark, translucent) and LookupActivity (light).
- * Upgraded with Migaku-beating immersion ergonomics:
- * - Pitch-accent colored headword + PitchGraphView
- * - 5-Star Frequency badge (`★★★★★ · #842`)
- * - 1-tap 5-State Status Cycle pill (`Unknown -> Known -> Tracked -> Ignored`), "In Anki ✓", Seen-Count smart nudge
- * - Tap-anywhere / Span-Nudge (`‹` / `›`) controls to adjust tokenizer spans cleanly
- * - Tappable Kanji quick-chips jumping to KANJIDIC2 + animated StrokeOrderView
- * - 1-tap Speak (`🔊`), Helium "✦ In this sentence", and background 1-tap AnkiDroid mining (`+ Anki`)
+ * Ergonomic, compact, and highly readable:
+ * - Scalable popup card sizing (70% - 130%) configured in Settings
+ * - Compact layout with reduced padding and clean vertical density
+ * - Compact pitch accent graph repositioned directly left of the audio button in the header
+ * - Recursive lookups: tapping words/kanji in definitions or example sentences pushes onto breadcrumb navigation
+ * - Complete Kanji etymology, classical Kangxi radicals, stroke count & animated KanjiVG diagrams
  */
-class WordDetailView(context: Context, @Suppress("unused") private val dict: Dictionary?, private val dark: Boolean = true) : LinearLayout(context) {
+class WordDetailView(
+    context: Context,
+    @Suppress("unused") private val dict: Dictionary?,
+    private val dark: Boolean = true,
+) : LinearLayout(context) {
 
     // tokens
     private val ink = if (dark) Palette.NIGHT_INK else Palette.INK
@@ -111,7 +117,21 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
     private val hair = if (dark) Palette.NIGHT_HAIRLINE else Palette.HAIRLINE
     private val surface = if (dark) Palette.NIGHT_CARD else Palette.PAPER
     private val accent = if (dark) 0xFF8C9EFF.toInt() else Palette.INDIGO
-    private val g = context.dpi(8) // grid
+
+    // Scaling
+    var scaleFactor: Float = runCatching { GakuApp.instance.settings.popupScale }.getOrDefault(1f)
+        set(value) {
+            val clamped = value.coerceIn(0.6f, 1.6f)
+            if (field != clamped) {
+                field = clamped
+                applyScale()
+                render()
+                onContentChanged?.invoke()
+            }
+        }
+
+    private val baseG = context.dpi(8)
+    private val g get() = (baseG * scaleFactor).toInt().coerceAtLeast(context.dpi(4))
 
     var actions: WordActions? = null
     var showEditButton = true
@@ -128,69 +148,114 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
     // persistent views (reused across binds)
     private val crumbs = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val crumbScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(crumbs) }
-    private val readingTv = tv("", 13f, ink2)
-    private val headTv = tv("", 30f, ink, bold = true).apply { includeFontPadding = false }
-    private val freqTv = tv("", 11f, ink, bold = true)
-    private val statusTv = tv("", 11f, ink, bold = true)
-    private val inAnkiTv = tv("✓ Anki", 10.5f, Palette.MATCHA, bold = true).apply { visibility = GONE }
-    private val seenNudgeTv = tv("", 10.5f, Palette.KIN, bold = true).apply { visibility = GONE }
+    private val readingTv = tv("", 12f, ink2)
+    private val headTv = tv("", 24f, ink, bold = true).apply { includeFontPadding = false }
+    private val headerPitchView = PitchGraphView(context).apply { visibility = GONE }
+    private val audioBtn = tv("🔊", 14f, ink)
+    private val freqTv = tv("", 10.5f, ink, bold = true)
+    private val statusTv = tv("", 10.5f, ink, bold = true)
+    private val inAnkiTv = tv("✓ Anki", 10f, Palette.MATCHA, bold = true).apply { visibility = GONE }
+    private val seenNudgeTv = tv("", 10f, Palette.KIN, bold = true).apply { visibility = GONE }
     private val metaRow = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
     private val metaStrip = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val kanjiChipsScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; visibility = GONE }
     private val kanjiChipsRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private val subTv = tv("", 12f, ink2)
-    private val pitchRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.TOP }
+    private val subTv = tv("", 11.5f, ink2)
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
     private val scroll = MaxHeightScrollView(context).apply { isVerticalScrollBarEnabled = true; isFillViewport = false; addView(body) }
     private val primaryRow = LinearLayout(context).apply { orientation = HORIZONTAL }
     private val secondaryScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
     private val secondaryRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private val message = tv("", 12f, Palette.KIN).apply { visibility = GONE }
+    private val message = tv("", 11.5f, Palette.KIN).apply { visibility = GONE }
 
     init {
         orientation = VERTICAL
-        background = GradientDrawable().apply {
-            setColor(if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD); cornerRadius = context.dp(18f); setStroke(context.dpi(1), hair)
-        }
-        setPadding(2 * g, (1.5f * g).toInt(), 2 * g, (1.5f * g).toInt())
-        elevation = context.dp(if (dark) 10f else 2f)
+        applyScale()
+        elevation = context.dp(if (dark) 8f else 2f)
 
-        addView(crumbScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = g })
-        val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
+        // Breadcrumbs bar
+        addView(crumbScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.4f).toInt() })
+
+        // Header: Headword + (Pitch graph | Audio | Status | Close)
+        val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val headCol = LinearLayout(context).apply { orientation = VERTICAL; addView(readingTv); addView(headTv) }
-        header.addView(headCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(headCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (g * 0.4f).toInt() })
+
         val topBtns = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        // 1-tap audio button right in header
-        topBtns.addView(tv("🔊", 16f, ink).apply {
-            setPadding(g, g / 3, g, g / 3)
+
+        // 1. Compact Pitch Accent Graph directly to the left of the audio button in the header
+        topBtns.addView(headerPitchView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (g * 0.4f).toInt()
+        })
+
+        // 2. Audio button
+        audioBtn.apply {
+            setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
             background = pill(surface, hair)
             contentDescription = "Speak word"
             setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) } }
             setOnLongClickListener { word?.let { actions?.onSpeak(it, speakSentence = true) }; true }
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
-        topBtns.addView(statusTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
-        topBtns.addView(tv("✕", 18f, ink2).apply {
-            setPadding(g, 0, g / 2, 0); setOnClickListener { actions?.onClose() }; contentDescription = "Close"
+        }
+        topBtns.addView(audioBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (g * 0.4f).toInt()
         })
-        header.addView(topBtns, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = g / 2 })
+
+        // 3. Status Cycle pill
+        topBtns.addView(statusTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (g * 0.4f).toInt()
+        })
+
+        // 4. Close button
+        topBtns.addView(tv("✕", 16f, ink2).apply {
+            setPadding((g * 0.6f).toInt(), 0, (g * 0.2f).toInt(), 0)
+            setOnClickListener { actions?.onClose() }
+            contentDescription = "Close"
+        })
+
+        header.addView(topBtns, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(header)
 
-        // Meta strip: 5-star frequency + In Anki + Seen count nudge + Span Nudge (< / >)
+        // Meta strip: Frequency + In Anki + Seen Nudge + Span Nudge
         metaRow.addView(metaStrip)
-        addView(metaRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g / 2 })
+        addView(metaRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.35f).toInt() })
 
-        // Quick Kanji chips strip (tap any kanji to inspect / animate strokes)
+        // Quick Kanji chips strip
         kanjiChipsScroll.addView(kanjiChipsRow)
-        addView(kanjiChipsScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g / 2 })
+        addView(kanjiChipsScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.35f).toInt() })
 
-        addView(subTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g / 4 })
-        addView(pitchRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g / 2 })
-        addView(View(context).apply { setBackgroundColor(hair) }, LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(1)).apply { topMargin = g; bottomMargin = g / 2 })
+        addView(subTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.25f).toInt() })
+        addView(View(context).apply { setBackgroundColor(hair) }, LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(1)).apply {
+            topMargin = (g * 0.5f).toInt()
+            bottomMargin = (g * 0.35f).toInt()
+        })
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(primaryRow, LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40)).apply { topMargin = g + g / 2 })
+
+        // Primary action strip
+        addView(primaryRow, LayoutParams(LayoutParams.MATCH_PARENT, (context.dpi(34) * scaleFactor).toInt()).apply {
+            topMargin = (g * 0.7f).toInt()
+        })
+
+        // Secondary chip scroll
         secondaryScroll.addView(secondaryRow)
-        addView(secondaryScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g })
-        addView(message, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = g })
+        addView(secondaryScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.5f).toInt() })
+        addView(message, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.5f).toInt() })
+    }
+
+    private fun applyScale() {
+        val padH = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_h) * scaleFactor).toInt() }.getOrDefault((context.dpi(12) * scaleFactor).toInt())
+        val padV = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_v) * scaleFactor).toInt() }.getOrDefault((context.dpi(8) * scaleFactor).toInt())
+        setPadding(padH, padV, padH, padV)
+        background = GradientDrawable().apply {
+            setColor(if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD)
+            cornerRadius = context.dp(16f * scaleFactor)
+            setStroke(context.dpi(1), hair)
+        }
+        readingTv.textSize = 12f * scaleFactor
+        headTv.textSize = 24f * scaleFactor
+        audioBtn.textSize = 14f * scaleFactor
+        statusTv.textSize = 10.5f * scaleFactor
+        subTv.textSize = 11.5f * scaleFactor
+        (primaryRow.layoutParams as? LayoutParams)?.height = (context.dpi(34) * scaleFactor).toInt()
     }
 
     private var configuredMaxBodyHeight = Int.MAX_VALUE
@@ -217,7 +282,7 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
                 child.measure(cWSpec, cHSpec)
                 fixedH += child.measuredHeight
             }
-            val remaining = (totalAvail - fixedH).coerceAtLeast(context.dpi(64))
+            val remaining = (totalAvail - fixedH).coerceAtLeast(context.dpi(60))
             scroll.maxHeight = minOf(configuredMaxBodyHeight, remaining)
         } else {
             scroll.maxHeight = configuredMaxBodyHeight
@@ -270,6 +335,7 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
 
         val head = w.lemma.ifEmpty { w.surface }
         headTv.text = head
+
         // Migaku pitch-accent coloring on the headword when pitch accent is known
         val primaryPitch = w.pitchAccents.firstOrNull()?.let { a ->
             if (w.reading.isNotEmpty()) Hatsuon.info(w.reading, a) else null
@@ -279,8 +345,49 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
         } else ink
         headTv.setTextColor(headColor)
 
-        readingTv.text = if (w.reading.isNotEmpty() && w.reading != head) w.reading else ""
-        readingTv.visibility = if (readingTv.text.isEmpty()) GONE else VISIBLE
+        // Tapping headword kanji allows direct lookup
+        headTv.setOnClickListener {
+            if (head.length > 1 && head.any { Kana.isKanji(it) }) {
+                val idx = head.indexOfFirst { Kana.isKanji(it) }
+                if (idx >= 0) lookupFrom(head, idx)
+            }
+        }
+
+        // Reading line: if standalone kanji, show on/kun readings from KanjiInfo if word reading is empty
+        val kanjiReading = if (w.reading.isEmpty() && info.kanji.isNotEmpty()) {
+            val k = info.kanji.first()
+            (k.onyomi + k.kunyomi).take(3).joinToString(" · ")
+        } else ""
+        val displayedReading = if (w.reading.isNotEmpty() && w.reading != head) w.reading else kanjiReading
+        readingTv.text = displayedReading
+        readingTv.visibility = if (displayedReading.isEmpty()) GONE else VISIBLE
+
+        // 1. Pitch Accent Graph directly to the left of the audio button in header
+        val headerAccent = w.pitchAccents.firstOrNull()
+        if (headerAccent != null && (w.reading.isNotEmpty() || displayedReading.isNotEmpty())) {
+            val rd = w.reading.ifEmpty { displayedReading.split(" · ").firstOrNull().orEmpty() }
+            val bg = if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD
+            val pInfo = Hatsuon.info(rd, headerAccent)
+            val col = CardKit.patternColor(pInfo.pattern, dark)
+            headerPitchView.set(rd, headerAccent, col, bg, scale = 0.52f * scaleFactor, showKana = true)
+            headerPitchView.visibility = VISIBLE
+            var accentIdx = 0
+            headerPitchView.isClickable = true
+            headerPitchView.setOnClickListener {
+                if (w.pitchAccents.size > 1) {
+                    accentIdx = (accentIdx + 1) % w.pitchAccents.size
+                    val acc = w.pitchAccents[accentIdx]
+                    val inf = Hatsuon.info(rd, acc)
+                    val c = CardKit.patternColor(inf.pattern, dark)
+                    headerPitchView.set(rd, acc, c, bg, scale = 0.52f * scaleFactor, showKana = true)
+                    showMessage("${inf.pattern.ja} ${inf.pattern.en} ($acc) [${accentIdx + 1}/${w.pitchAccents.size}]")
+                } else {
+                    showMessage("${pInfo.pattern.ja} ${pInfo.pattern.en} ($headerAccent)")
+                }
+            }
+        } else {
+            headerPitchView.visibility = GONE
+        }
 
         // Immersion metadata (5-state, In Anki, seen count)
         val immersion = runCatching { GakuApp.instance.immersion }.getOrNull()
@@ -292,7 +399,7 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
         statusTv.text = "${effectiveState.label} ↻"
         statusTv.setTextColor(if (dark) sc.lighten() else sc)
         statusTv.background = pill(sc and 0x00FFFFFF or 0x33000000, sc and 0x00FFFFFF or 0x66000000)
-        statusTv.setPadding(g, g / 4, g, g / 4)
+        statusTv.setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
         statusTv.visibility = if (w.isLookupable) VISIBLE else GONE
         statusTv.setOnClickListener { actions?.onCycleStatus(w) }
 
@@ -303,23 +410,23 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
             freqTv.text = stars.badgeText()
             freqTv.setTextColor(stars.color.lighten())
             freqTv.background = pill(stars.color and 0x00FFFFFF or 0x2E000000, stars.color and 0x00FFFFFF or 0x80000000.toInt())
-            freqTv.setPadding(g, g / 4, g, g / 4)
-            metaStrip.addView(freqTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
+            freqTv.setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+            metaStrip.addView(freqTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.4f).toInt() })
         } else if (info.freq != null) {
             val f = info.freq
             freqTv.text = f.label
             freqTv.setTextColor(f.color.lighten())
             freqTv.background = pill(f.color and 0x00FFFFFF or 0x2E000000, f.color and 0x00FFFFFF or 0x80000000.toInt())
-            freqTv.setPadding(g, g / 4, g, g / 4)
-            metaStrip.addView(freqTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
+            freqTv.setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+            metaStrip.addView(freqTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.4f).toInt() })
         }
 
         if (imMeta?.inAnki == true) {
             inAnkiTv.visibility = VISIBLE
             inAnkiTv.setTextColor(if (dark) Palette.MATCHA.lighten() else Palette.MATCHA)
             inAnkiTv.background = pill(0x2E4E9A5B, 0x804E9A5B.toInt())
-            inAnkiTv.setPadding(g, g / 4, g, g / 4)
-            metaStrip.addView(inAnkiTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
+            inAnkiTv.setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+            metaStrip.addView(inAnkiTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.4f).toInt() })
         }
 
         if (imMeta != null && imMeta.seenCount > 0) {
@@ -332,33 +439,33 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
                 if (imMeta.shouldNudgeMine) 0x33D4A017 else (surface and 0x00FFFFFF or 0x99000000.toInt()),
                 if (imMeta.shouldNudgeMine) Palette.KIN else hair,
             )
-            seenNudgeTv.setPadding(g, g / 4, g, g / 4)
-            metaStrip.addView(seenNudgeTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
+            seenNudgeTv.setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+            metaStrip.addView(seenNudgeTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.4f).toInt() })
         }
 
-        // Span-nudge controls (< / >) for root sentence words — defeats rigid tokenizer splits!
+        // Span-nudge controls (< / >)
         if (showSpanNudge && w.meta[CardCache.NESTED] == null && stack.size == 1 && w.surface.isNotEmpty()) {
-            fun nudgeBtn(lbl: String, delta: Int) = tv(lbl, 11f, accent, bold = true).apply {
-                setPadding(g, g / 4, g, g / 4)
+            fun nudgeBtn(lbl: String, delta: Int) = tv(lbl, 10.5f, accent, bold = true).apply {
+                setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
                 background = pill(surface, hair)
                 setOnClickListener { actions?.onNudgeSpan(w, delta) }
             }
-            metaStrip.addView(nudgeBtn("‹ Span", -1), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 3 })
+            metaStrip.addView(nudgeBtn("‹ Span", -1), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.3f).toInt() })
             metaStrip.addView(nudgeBtn("Span ›", +1), LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }
         metaRow.visibility = if (metaStrip.childCount > 0) VISIBLE else GONE
 
-        // Quick Kanji chips right below header
+        // Quick Kanji chips strip
         kanjiChipsRow.removeAllViews()
         if (info.kanji.isNotEmpty()) {
             kanjiChipsScroll.visibility = VISIBLE
             info.kanji.forEach { k ->
-                val chip = tv("${k.literal} ${k.meanings.firstOrNull().orEmpty().take(12)}", 11.5f, ink, bold = false).apply {
-                    setPadding(g, g / 3, g, g / 3)
+                val chip = tv("${k.literal} ${k.meanings.firstOrNull().orEmpty().take(10)}", 11f, ink, bold = false).apply {
+                    setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
                     background = pill(surface, hair)
                     setOnClickListener { lookupFrom(k.literal, 0) }
                 }
-                kanjiChipsRow.addView(chip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g / 2 })
+                kanjiChipsRow.addView(chip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.4f).toInt() })
             }
         } else {
             kanjiChipsScroll.visibility = GONE
@@ -369,24 +476,33 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
             if (w.deinflection.isNotEmpty()) { if (isNotEmpty()) append("  ·  "); append(w.deinflection) }
         }
         subTv.text = sub; subTv.visibility = if (sub.isEmpty()) GONE else VISIBLE
-
-        pitchRow.removeAllViews()
-        if (w.pitchAccents.isNotEmpty() && w.reading.isNotEmpty()) {
-            val bg = if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD
-            w.pitchAccents.distinct().take(3).forEach { a ->
-                pitchRow.addView(CardKit.pitchBlock(context, w.reading, a, dark, bg, scale = 0.9f),
-                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = 2 * g })
-            }
-            pitchRow.visibility = VISIBLE
-        } else pitchRow.visibility = GONE
+        subTv.tapLookup()
 
         body.removeAllViews()
+
+        // 1. Example sentence / context if available
+        val sentenceText = w.meta["sentence"] ?: w.meta["context"]
+        if (!sentenceText.isNullOrBlank()) {
+            addSentenceContext(sentenceText, head)
+        }
+
+        // 2. Definitions or Kanji breakdown
         val lang = runCatching { GakuApp.instance.settings.definitionLanguage }.getOrDefault("en")
         val (mono, bi) = w.definitions.partition { it.monolingual }
         if (lang == "en") { addSenses(w, labelled = w.definitions.isNotEmpty()); addImported(bi + mono) }
         else { addImported(mono); addSenses(w, labelled = true); addImported(bi) }
-        if (w.senses.isEmpty() && w.definitions.isEmpty() && info.kanji.isEmpty()) body.addView(tv("No dictionary entry.", 14f, ink2))
-        addKanji(info.kanji)
+
+        // If it's a kanji-focused lookup with no senses, show full rich kanji detail!
+        if (w.senses.isEmpty() && w.definitions.isEmpty() && info.kanji.isNotEmpty()) {
+            addKanjiDetail(info.kanji.first())
+        } else {
+            addKanji(info.kanji)
+        }
+
+        if (w.senses.isEmpty() && w.definitions.isEmpty() && info.kanji.isEmpty()) {
+            body.addView(tv("No dictionary entry.", 13.5f, ink2))
+        }
+
         addOthers(info.others)
         scroll.scrollTo(0, 0)
 
@@ -398,13 +514,13 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
         crumbs.removeAllViews()
         if (stack.size <= 1) { crumbScroll.visibility = GONE; return }
         crumbScroll.visibility = VISIBLE
-        crumbs.addView(tv("‹", 22f, accent, bold = true).apply {
-            setPadding(0, 0, g, context.dpi(2)); setOnClickListener { back() }; contentDescription = "Back"
+        crumbs.addView(tv("‹", 20f, accent, bold = true).apply {
+            setPadding(0, 0, (g * 0.8f).toInt(), context.dpi(2)); setOnClickListener { back() }; contentDescription = "Back"
         })
         stack.forEachIndexed { i, s ->
-            if (i > 0) crumbs.addView(tv(" › ", 12f, ink2))
+            if (i > 0) crumbs.addView(tv(" › ", 11.5f, ink2))
             val last = i == stack.lastIndex
-            crumbs.addView(tv(s.lemma.ifEmpty { s.surface }, 13f, if (last) ink else accent, bold = last).apply {
+            crumbs.addView(tv(s.lemma.ifEmpty { s.surface }, 12f, if (last) ink else accent, bold = last).apply {
                 if (!last) setOnClickListener { while (stack.size > i + 1) stack.removeAt(stack.lastIndex); render(); onContentChanged?.invoke() }
             })
         }
@@ -412,27 +528,50 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
     }
 
     private fun section(title: String) {
-        body.addView(tv(title.uppercase(), 10.5f, ink2, bold = true).apply {
+        body.addView(tv(title.uppercase(), 10f, ink2, bold = true).apply {
             letterSpacing = 0.08f
-            setPadding(0, if (body.childCount == 0) 0 else g + g / 2, 0, g / 2)
+            setPadding(0, if (body.childCount == 0) 0 else (g * 0.8f).toInt(), 0, (g * 0.25f).toInt())
+        })
+    }
+
+    private fun addSentenceContext(sentence: String, target: String) {
+        section("Sentence Context")
+        val sb = SpannableStringBuilder(sentence)
+        val idx = sentence.indexOf(target)
+        if (idx >= 0) {
+            sb.setSpan(ForegroundColorSpan(accent), idx, idx + target.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), idx, idx + target.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val sentTv = tv(sb, 13f, ink).apply {
+            setLineSpacing(0f, 1.25f)
+            setPadding(g, (g * 0.6f).toInt(), g, (g * 0.6f).toInt())
+            background = GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = context.dp(10f * scaleFactor)
+                setStroke(context.dpi(1), hair)
+            }
+            tapLookup()
+        }
+        body.addView(sentTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = (g * 0.4f).toInt()
         })
     }
 
     private fun addSenses(w: ParsedWord, labelled: Boolean) {
         if (w.senses.isEmpty()) return
         if (labelled) section("JMdict · English")
-        val chipSize = context.dp(10.5f)
+        val chipSize = context.dp(10f * scaleFactor)
         w.senses.take(12).forEachIndexed { i, s ->
             val sb = SpannableStringBuilder()
             sb.append("${i + 1}", ForegroundColorSpan(accent), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.append("  ")
             (s.pos + s.misc).distinct().take(4).forEach { p ->
-                sb.append(p, ChipSpan(surface, ink2, chipSize, g * 0.6f, g / 2f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.append(p, ChipSpan(surface, ink2, chipSize, g * 0.5f, g * 0.4f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             sb.append(s.glosses.joinToString("; "))
             if (s.info.isNotEmpty()) sb.append("  — ", ForegroundColorSpan(ink2), 0).append(s.info, ForegroundColorSpan(ink2), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            body.addView(tv(sb, 14.5f).apply { setLineSpacing(0f, 1.15f); setPadding(0, g / 4, 0, g / 2); tapLookup() })
+            body.addView(tv(sb, 13.5f).apply { setLineSpacing(0f, 1.15f); setPadding(0, g / 6, 0, g / 3); tapLookup() })
         }
     }
 
@@ -443,11 +582,11 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
                 val headSb = SpannableStringBuilder()
                 headSb.append(d.term, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 if (d.reading.isNotEmpty() && d.reading != d.term) headSb.append("【${d.reading}】")
-                d.tags.take(4).forEach { t -> headSb.append(" "); headSb.append(t, ChipSpan(surface, ink2, context.dp(10f), g * 0.6f, 0f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-                body.addView(tv(headSb, 13f, ink2).apply { tapLookup() })
+                d.tags.take(4).forEach { t -> headSb.append(" "); headSb.append(t, ChipSpan(surface, ink2, context.dp(9.5f * scaleFactor), g * 0.5f, 0f), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                body.addView(tv(headSb, 12.5f, ink2).apply { tapLookup() })
                 d.glosses.take(8).forEach { gl ->
-                    body.addView(tv(gl, if (d.monolingual) 15f else 14.5f).apply {
-                        setLineSpacing(0f, if (d.monolingual) 1.3f else 1.15f); setPadding(0, g / 4, 0, g / 2); tapLookup()
+                    body.addView(tv(gl, if (d.monolingual) 14f else 13.5f).apply {
+                        setLineSpacing(0f, if (d.monolingual) 1.25f else 1.15f); setPadding(0, g / 6, 0, g / 3); tapLookup()
                     })
                 }
             }
@@ -456,61 +595,201 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
 
     private fun addKanji(kanji: List<KanjiInfo>) {
         if (kanji.isEmpty()) return
-        section("Kanji")
+        section("Kanji (${kanji.size})")
         kanji.forEach { k ->
             val tile = LinearLayout(context).apply {
                 orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(g, g, g, g)
+                setPadding(g, (g * 0.75f).toInt(), g, (g * 0.75f).toInt())
                 isClickable = true
                 setOnClickListener { lookupFrom(k.literal, 0) }
             }
-            tile.addView(tv(k.literal, 30f, ink).apply {
+
+            // Left: Glyph + stroke count
+            val glyphCol = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            glyphCol.addView(tv(k.literal, 26f, ink).apply {
                 gravity = Gravity.CENTER; includeFontPadding = false
-            }, LayoutParams(context.dpi(48), context.dpi(48)))
-            val col = LinearLayout(context).apply { orientation = VERTICAL; setPadding(g + g / 2, 0, 0, 0) }
-            col.addView(tv(k.meanings.take(4).joinToString(", "), 14f, ink, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            val rd = buildString {
-                if (k.onyomi.isNotEmpty()) append("音 ").append(k.onyomi.take(3).joinToString("・"))
-                if (k.kunyomi.isNotEmpty()) { if (isNotEmpty()) append("   "); append("訓 ").append(k.kunyomi.take(3).joinToString("・")) }
+            }, LayoutParams((context.dpi(40) * scaleFactor).toInt(), (context.dpi(34) * scaleFactor).toInt()))
+            k.strokes?.let {
+                glyphCol.addView(tv("${it}画", 9.5f, ink2).apply { gravity = Gravity.CENTER })
             }
-            if (rd.isNotEmpty()) col.addView(tv(rd, 12.5f, ink2).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-            val meta = listOfNotNull(k.jlpt?.let { "N$it" }, k.strokes?.let { "${it}画" }, k.grade?.let { if (it <= 6) "Grade $it" else "Jōyō" }, k.freq?.let { "#$it" }).joinToString("  ·  ")
-            if (meta.isNotEmpty()) col.addView(tv(meta, 11f, ink2))
+            tile.addView(glyphCol, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+            // Center: Meanings, Readings, Radical, Etymology, Meta
+            val col = LinearLayout(context).apply { orientation = VERTICAL; setPadding((g * 1.25f).toInt(), 0, 0, 0) }
+            val meaningsStr = k.meanings.joinToString(", ")
+            col.addView(tv(meaningsStr, 13f, ink, bold = true).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END; tapLookup()
+            })
+
+            val rd = buildString {
+                if (k.onyomi.isNotEmpty()) append("音 ").append(k.onyomi.joinToString("・"))
+                if (k.kunyomi.isNotEmpty()) { if (isNotEmpty()) append("   "); append("訓 ").append(k.kunyomi.joinToString("・")) }
+            }
+            if (rd.isNotEmpty()) col.addView(tv(rd, 11.5f, ink2).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END; tapLookup()
+            })
+
+            // Radical & Etymology
+            val rad = KanjiEtymology.findRadical(k.literal)
+            val etym = KanjiEtymology.getEtymology(k.literal, k.meanings)
+            val radEtym = buildString {
+                if (rad != null) append("部首: ").append(rad.glyph).append(" (").append(rad.jaName).append(" · ").append(rad.enMeaning).append(")")
+                else if (!k.radical.isNullOrBlank()) append("部首: ").append(k.radical)
+                if (isNotEmpty()) append("  ·  ")
+                append(etym.category)
+            }
+            if (radEtym.isNotEmpty()) {
+                col.addView(tv(radEtym, 10.5f, accent).apply {
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END; tapLookup()
+                })
+            }
+
+            // JLPT / Grade / Freq
+            val meta = listOfNotNull(
+                k.jlpt?.let { "N$it" },
+                k.grade?.let { if (it <= 6) "Grade $it" else "Jōyō" },
+                k.freq?.let { "#$it" }
+            ).joinToString("  ·  ")
+            if (meta.isNotEmpty()) col.addView(tv(meta, 10.5f, ink2))
+
             tile.addView(col, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            // stroke order: built (and KanjiVG loaded off-thread) only when expanded, so popup open stays fast
+
+            // Stroke order button
             val panel = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = GONE }
-            val toggle = tv("筆順", 11.5f, accent, bold = true).apply {
-                setPadding(g, g / 4, g, g / 4); background = pill(0, accent and 0x00FFFFFF or 0x66000000)
+            val toggle = tv("筆順", 10.5f, accent, bold = true).apply {
+                setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+                background = pill(0, accent and 0x00FFFFFF or 0x66000000)
                 contentDescription = "Stroke order"
                 setOnClickListener {
-                    if (panel.visibility == VISIBLE) { panel.visibility = GONE; return@setOnClickListener }
-                    if (panel.childCount == 0) buildStrokePanel(panel, k.literal)
+                    if (panel.visibility == VISIBLE) { panel.visibility = GONE; onContentChanged?.invoke(); return@setOnClickListener }
+                    if (panel.childCount == 0) buildStrokePanel(panel, k.literal, k)
                     panel.visibility = VISIBLE
                     (panel.getChildAt(0) as? StrokeOrderView)?.play()
                     onContentChanged?.invoke()
                 }
             }
-            tile.addView(toggle, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = g / 2; marginEnd = g / 2 })
-            tile.addView(tv("›", 18f, ink2))
+            tile.addView(toggle, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = (g * 0.4f).toInt(); marginEnd = (g * 0.4f).toInt() })
+            tile.addView(tv("›", 16f, ink2))
+
             val wrap = LinearLayout(context).apply {
                 orientation = VERTICAL
-                background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(12f) }
+                background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor) }
                 addView(tile); addView(panel)
             }
-            body.addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = g / 2 })
+            body.addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.4f).toInt() })
         }
     }
 
-    private fun buildStrokePanel(panel: LinearLayout, literal: String) {
+    private fun addKanjiDetail(k: KanjiInfo) {
+        section("Kanji Etymology & Stroke")
+        val rad = KanjiEtymology.findRadical(k.literal)
+        val etym = KanjiEtymology.getEtymology(k.literal, k.meanings)
+
+        // Top card: Stroke order animation directly displayed!
+        val strokeCard = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(12f * scaleFactor) }
+            setPadding(g, g, g, g)
+        }
         val so = StrokeOrderView(context).apply {
             fromColor = accent; toColor = if (dark) Palette.VERMILION.lighten() else Palette.VERMILION
             gridColor = hair; numberColor = ink2
         }
-        val note = tv("Tap to replay", 11f, ink2).apply { gravity = Gravity.CENTER }
+        val strokeSize = (context.dpi(130) * scaleFactor).toInt()
+        strokeCard.addView(so, LayoutParams(strokeSize, strokeSize))
+        so.onLoaded = { ok -> if (ok) so.play() }
+        strokeCard.addView(tv("${k.strokes ?: "?"}画 (strokes) · Tap diagram to replay", 11f, ink2).apply {
+            gravity = Gravity.CENTER; setPadding(0, g / 2, 0, g / 4)
+        })
+        so.setChar(k.literal)
+        body.addView(strokeCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.5f).toInt() })
+
+        // Radical & Etymology Card
+        val etymCard = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor) }
+            setPadding(g, (g * 0.75f).toInt(), g, (g * 0.75f).toInt())
+        }
+        val radTitle = if (rad != null) "部首: ${rad.glyph} (${rad.jaName} · ${rad.enMeaning}) · #${rad.number}"
+                       else if (!k.radical.isNullOrBlank()) "部首: ${k.radical}" else ""
+        if (radTitle.isNotEmpty()) {
+            etymCard.addView(tv(radTitle, 12f, accent, bold = true).apply { tapLookup() })
+        }
+        etymCard.addView(tv("六書: ${etym.category}", 11.5f, ink, bold = true).apply {
+            setPadding(0, g / 4, 0, 0); tapLookup()
+        })
+        if (etym.components.isNotEmpty()) {
+            etymCard.addView(tv("構成: ${etym.components}", 11f, ink2).apply {
+                setPadding(0, g / 4, 0, 0); tapLookup()
+            })
+        }
+        if (etym.explanation.isNotEmpty()) {
+            etymCard.addView(tv(etym.explanation, 12f, ink).apply {
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, g / 3, 0, 0)
+                tapLookup()
+            })
+        }
+        body.addView(etymCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.5f).toInt() })
+
+        // Definitions Card
+        section("Definitions")
+        val defCard = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor) }
+            setPadding(g, (g * 0.75f).toInt(), g, (g * 0.75f).toInt())
+        }
+        k.meanings.forEachIndexed { i, m ->
+            val sb = SpannableStringBuilder()
+            sb.append("${i + 1}.  ", ForegroundColorSpan(accent), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append(m)
+            defCard.addView(tv(sb, 13.5f, ink).apply {
+                setPadding(0, g / 6, 0, g / 4); tapLookup()
+            })
+        }
+        body.addView(defCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.5f).toInt() })
+
+        // Readings
+        val rdSb = StringBuilder()
+        if (k.onyomi.isNotEmpty()) rdSb.append("音読み (On): ").append(k.onyomi.joinToString("、"))
+        if (k.kunyomi.isNotEmpty()) {
+            if (rdSb.isNotEmpty()) rdSb.append("\n")
+            rdSb.append("訓読み (Kun): ").append(k.kunyomi.joinToString("、"))
+        }
+        if (rdSb.isNotEmpty()) {
+            section("Readings")
+            body.addView(tv(rdSb.toString(), 12.5f, ink2).apply {
+                setLineSpacing(0f, 1.25f)
+                setPadding(g, (g * 0.5f).toInt(), g, (g * 0.5f).toInt())
+                background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor) }
+                tapLookup()
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.5f).toInt() })
+        }
+    }
+
+    private fun buildStrokePanel(panel: LinearLayout, literal: String, kanjiInfo: KanjiInfo? = null) {
+        val so = StrokeOrderView(context).apply {
+            fromColor = accent; toColor = if (dark) Palette.VERMILION.lighten() else Palette.VERMILION
+            gridColor = hair; numberColor = ink2
+        }
+        val note = tv("Tap to replay", 10.5f, ink2).apply { gravity = Gravity.CENTER }
         so.onLoaded = { ok -> if (!ok) { so.visibility = GONE; note.text = "No stroke-order data for $literal" } }
-        panel.addView(so, LayoutParams(context.dpi(140), context.dpi(140)).apply { topMargin = g / 2 })
+        val size = (context.dpi(120) * scaleFactor).toInt()
+        panel.addView(so, LayoutParams(size, size).apply { topMargin = (g * 0.4f).toInt() })
         panel.addView(note)
-        panel.addView(tv(CardKit.KANJIVG_CREDIT, 9.5f, ink2).apply { gravity = Gravity.CENTER; alpha = 0.7f; setPadding(0, 0, 0, g) })
+
+        // Show etymology explanation inside stroke panel if available
+        val etym = KanjiEtymology.getEtymology(literal, kanjiInfo?.meanings.orEmpty())
+        if (etym.explanation.isNotEmpty()) {
+            val expTv = tv(etym.explanation, 11f, ink2).apply {
+                gravity = Gravity.CENTER
+                setPadding(g, (g * 0.3f).toInt(), g, 0)
+                tapLookup()
+            }
+            panel.addView(expTv)
+        }
+
+        panel.addView(tv(CardKit.KANJIVG_CREDIT, 9f, ink2).apply { gravity = Gravity.CENTER; alpha = 0.7f; setPadding(0, (g * 0.2f).toInt(), 0, (g * 0.6f).toInt()) })
         so.setChar(literal)
     }
 
@@ -528,15 +807,15 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
             if (o.reading.isNotEmpty() && o.reading != o.lemma) sb.append("【${o.reading}】", ForegroundColorSpan(ink2), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.append("  ")
             sb.append(o.senses.take(2).joinToString("; ") { it.glosses.take(3).joinToString(", ") }, ForegroundColorSpan(ink2), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            row.addView(tv(sb, 13.5f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(tv("›", 18f, ink2).apply { setPadding(g, 0, 0, 0) })
+            row.addView(tv(sb, 13f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; tapLookup() }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(tv("›", 16f, ink2).apply { setPadding(g, 0, 0, 0) })
             body.addView(row)
         }
     }
 
     private fun renderActions(w: ParsedWord) {
         primaryRow.removeAllViews(); secondaryRow.removeAllViews()
-        primaryRow.background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(12f); setStroke(context.dpi(1), hair) }
+        primaryRow.background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor); setStroke(context.dpi(1), hair) }
         primaryRow.clipToOutline = true
         if (w.status.isNew) {
             segment("＋ Add", Palette.INDIGO, filled = true, weight = 1.8f) { actions?.onMine(w, MiningAction.ADD) }
@@ -547,7 +826,6 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
             val colors = mapOf(Grade.NOTHING to Palette.VERMILION, Grade.SOMETHING to 0xFFE67E22.toInt(), Grade.HARD to Palette.KIN, Grade.GOOD to Palette.MATCHA, Grade.EASY to accent)
             Grade.entries.forEach { gr -> segment(labels[gr] ?: gr.label, colors[gr]!!) { actions?.onGrade(w, gr) } }
         }
-        // Highlighted Helium "In this sentence" + 1-tap Anki + Speak Sentence + Copy + Edit + Reset
         secondaryChip("✦ In this sentence", fg = Color.WHITE, fill = Palette.INDIGO) { actions?.onExplainWord(w) }
         secondaryChip("＋ Anki", fg = if (dark) Palette.VERMILION.lighten() else Palette.VERMILION) { actions?.onAnki(w) }
         secondaryChip("🔊 Sentence") { actions?.onSpeak(w, speakSentence = true) }
@@ -558,19 +836,19 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
 
     private fun segment(label: String, color: Int, filled: Boolean = false, weight: Float = 1f, onClick: () -> Unit) {
         if (primaryRow.childCount > 0) primaryRow.addView(View(context).apply { setBackgroundColor(hair) }, LayoutParams(context.dpi(1), LayoutParams.MATCH_PARENT))
-        primaryRow.addView(tv(label, 13f, if (filled) 0xFFFFFFFF.toInt() else (if (dark) color.lighten() else color), bold = true).apply {
+        primaryRow.addView(tv(label, 12.5f, if (filled) 0xFFFFFFFF.toInt() else (if (dark) color.lighten() else color), bold = true).apply {
             gravity = Gravity.CENTER; maxLines = 1
-            if (filled) background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(11f) }
+            if (filled) background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(9f * scaleFactor) }
             setOnClickListener { onClick() }
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, weight))
     }
 
     private fun secondaryChip(label: String, fg: Int = ink2, fill: Int = 0, onClick: () -> Unit) {
-        secondaryRow.addView(tv(label, 12f, fg, bold = true).apply {
-            setPadding(g + g / 2, g / 2 + 1, g + g / 2, g / 2 + 1)
+        secondaryRow.addView(tv(label, 11.5f, fg, bold = true).apply {
+            setPadding((g * 1.2f).toInt(), (g * 0.4f).toInt(), (g * 1.2f).toInt(), (g * 0.4f).toInt())
             background = pill(fill, if (fill != 0) 0 else hair)
             setOnClickListener { onClick() }
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = g * 3 / 4 })
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.6f).toInt() })
     }
 
     // ------------------------------------------------------------------------------------------------ recursion
@@ -591,16 +869,36 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
     @SuppressLint("ClickableViewAccessibility")
     private fun TextView.tapLookup() {
         var dx = 0f; var dy = 0f; var t = 0L
+        var isDragging = false
         setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { dx = e.x; dy = e.y; t = e.eventTime }
-                MotionEvent.ACTION_UP -> if (hypot(e.x - dx, e.y - dy) < slop && e.eventTime - t < ViewConfiguration.getLongPressTimeout()) {
-                    val off = offsetAt(this, e.x, e.y)
-                    val s = text.toString()
-                    if (off in s.indices && Kana.isJapanese(s[off])) lookupFrom(s, off)
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.x; dy = e.y; t = e.eventTime
+                    isDragging = false
+                    true
                 }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isDragging && hypot(e.x - dx, e.y - dy) > slop) {
+                        isDragging = true
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!isDragging && hypot(e.x - dx, e.y - dy) < slop && e.eventTime - t < ViewConfiguration.getLongPressTimeout()) {
+                        val off = offsetAt(this, e.x, e.y)
+                        val s = text.toString()
+                        if (off in s.indices && Kana.isJapanese(s[off])) {
+                            lookupFrom(s, off)
+                        }
+                    }
+                    true
+                }
+                else -> false
             }
-            true
         }
     }
 
@@ -618,7 +916,7 @@ class WordDetailView(context: Context, @Suppress("unused") private val dict: Dic
     // ------------------------------------------------------------------------------------------------ helpers
 
     private fun tv(text: CharSequence, size: Float, color: Int = ink, bold: Boolean = false) = TextView(context).apply {
-        this.text = text; textSize = size; setTextColor(color)
+        this.text = text; textSize = size * scaleFactor; setTextColor(color)
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 

@@ -74,6 +74,7 @@ class CaptureService : Service() {
             ACTION_AUTO_RESCAN -> controller?.toggleAutoRescan()
             ACTION_FREEZE -> controller?.toggleFreeze()
             ACTION_OCR -> controller?.runOcr()
+            ACTION_SPEAK -> controller?.onSpeakSentence()
             ACTION_STOP -> { stopEverything(); return START_NOT_STICKY }
             else -> if (projection == null) { stopSelf(); return START_NOT_STICKY }
         }
@@ -182,6 +183,7 @@ class CaptureService : Service() {
         const val ACTION_AUTO_RESCAN = "app.gaku.AUTO_RESCAN"
         const val ACTION_FREEZE = "app.gaku.FREEZE"
         const val ACTION_OCR = "app.gaku.OCR"
+        const val ACTION_SPEAK = "app.gaku.SPEAK"
         const val ACTION_STOP = "app.gaku.STOP"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"

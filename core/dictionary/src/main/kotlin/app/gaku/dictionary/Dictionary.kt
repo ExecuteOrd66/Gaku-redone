@@ -28,6 +28,17 @@ data class DictEntry(
 /** A dictionary hit for a substring: [term] is the dictionary form (after deinflection). */
 data class Match(val surface: String, val term: String, val entryIds: List<Int>, val bestRank: Int, val reason: String)
 
+/** A reverse search hit (English query -> Japanese dictionary entry, like Takaboto). */
+data class ReverseSearchResult(
+    val entryId: Int,
+    val term: String,
+    val reading: String,
+    val glosses: List<String>,
+    val pos: List<String>,
+    val rank: Int,
+    val isCommon: Boolean,
+)
+
 /**
  * Offline JMdict/KANJIDIC2/Kanjium dictionary backed by zero-copy `mmap` `GDK2` (`assets/dict/gaku.gdict`).
  *
@@ -260,8 +271,13 @@ class Dictionary private constructor(
         val rank = if (m != -1L && metaFreqRank(m) != FREQ_UNRANKED) metaFreqRank(m) else 1000
         val jsonStr = GakuNative.nativeGDictGetEntryJson(h, id)
             ?: return DecodedEntry(DictEntry(id, emptyList(), emptyList(), emptyList(), rank), emptyMap(), "")
+        if (jsonStr.isBlank()) {
+            return DecodedEntry(DictEntry(id, emptyList(), emptyList(), emptyList(), rank), emptyMap(), "")
+        }
 
-        val dec = parseGdk2JmdictJson(id, rank, jsonStr)
+        val dec = runCatching { parseGdk2JmdictJson(id, rank, jsonStr) }.getOrElse {
+            DecodedEntry(DictEntry(id, emptyList(), emptyList(), emptyList(), rank), emptyMap(), "")
+        }
         entryCache.put(id, dec)
         return dec
     }
@@ -425,6 +441,165 @@ class Dictionary private constructor(
         val subs = (1..minOf(maxLen, text.length - start)).map { text.substring(start, start + it) }
         val hits = matchesBatch(subs)
         return subs.reversed().firstNotNullOfOrNull { hits[it]?.firstOrNull() }
+    }
+
+    // ------------------------------------------------------------------------------------------ English-to-Japanese Reverse Search (Takaboto style)
+
+    private val reverseCache = SimpleLru<String, List<ReverseSearchResult>>(500)
+    @Volatile private var reverseIndex: Map<String, IntArray>? = null
+    private val reverseIndexLock = Any()
+
+    /** Total number of entries in gaku.gdict. */
+    fun entryCount(): Int {
+        val h = ensureHandle()
+        if (h == 0L) return 0
+        val stats = LongArray(6)
+        return if (GakuNative.nativeGDictStats(h, stats)) stats[0].toInt() else 0
+    }
+
+    private val commonEntryIds: IntArray by lazy {
+        val total = entryCount()
+        if (total <= 0) return@lazy IntArray(0)
+        val list = ArrayList<Int>(30_000)
+        for (i in 0 until total) {
+            if (isCommon(i) || freqRank(i) < 25_000) {
+                list.add(i)
+            }
+        }
+        list.sortBy { freqRank(it) }
+        list.toIntArray()
+    }
+
+    /**
+     * Reverse dictionary search: English query -> Japanese words (like Takaboto).
+     *
+     * Searches JMdict definitions for English keywords, ranking exact gloss matches,
+     * common vocabulary, and high-frequency terms first.
+     */
+    fun reverseSearch(query: String, maxResults: Int = 40): List<ReverseSearchResult> {
+        val raw = query.trim().lowercase()
+        val q = raw.removePrefix("to ").trim()
+        if (q.isEmpty()) return emptyList()
+
+        reverseCache.get(q)?.let { return it }
+
+        val h = ensureHandle()
+        if (h == 0L) return emptyList()
+
+        val idx = reverseIndex
+        if (idx != null) {
+            val matchingIds = idx[q]
+            if (matchingIds != null && matchingIds.isNotEmpty()) {
+                val results = matchingIds.take(maxResults).mapNotNull { eid ->
+                    toReverseSearchResult(eid)
+                }
+                reverseCache.put(q, results)
+                return results
+            }
+        }
+
+        data class ScoredEntry(val score: Int, val rank: Int, val result: ReverseSearchResult)
+        val candidates = ArrayList<ScoredEntry>()
+        val idsToScan = commonEntryIds
+        val toQ = "to $q"
+
+        for (eid in idsToScan) {
+            val dec = loadDecodedEntry(eid)
+            val entry = dec.entry
+            if (entry.senses.isEmpty()) continue
+
+            var bestScore = 0
+            val allGlosses = ArrayList<String>()
+            for ((si, s) in entry.senses.withIndex()) {
+                val isPrimary = si == 0
+                for (g in s.glosses) {
+                    allGlosses.add(g)
+                    val gl = g.lowercase().trim()
+                    val sc = when {
+                        gl == q || gl == toQ -> if (isPrimary) 1000 else 600
+                        gl.startsWith("$q ") || gl.startsWith("$toQ ") || gl.startsWith("$q,") || gl.startsWith("$q;") ->
+                            if (isPrimary) 300 else 180
+                        gl.contains(" $q ") || gl.contains(" $q,") || gl.contains(" $q;") -> 70
+                        gl.contains(q) -> 30
+                        else -> 0
+                    }
+                    if (sc > bestScore) bestScore = sc
+                }
+            }
+
+            if (bestScore > 0) {
+                val term = entry.kanji.firstOrNull() ?: entry.readings.firstOrNull().orEmpty()
+                if (term.isNotEmpty()) {
+                    val reading = entry.readingFor(term, dec.restr)
+                    val pos = entry.senses.asSequence().flatMap { it.pos.asSequence() }.distinct().toList()
+                    val isCom = isCommon(eid)
+                    val rank = if (isCom) entry.rank.coerceAtMost(10_000) else entry.rank
+                    val res = ReverseSearchResult(
+                        entryId = eid,
+                        term = term,
+                        reading = reading,
+                        glosses = allGlosses,
+                        pos = pos,
+                        rank = entry.rank,
+                        isCommon = isCom,
+                    )
+                    candidates.add(ScoredEntry(bestScore, rank, res))
+                }
+            }
+        }
+
+        candidates.sortWith(compareByDescending<ScoredEntry> { it.score }.thenBy { it.rank })
+        val results = candidates.take(maxResults).map { it.result }
+        reverseCache.put(q, results)
+        return results
+    }
+
+    private fun toReverseSearchResult(eid: Int): ReverseSearchResult? {
+        val dec = loadDecodedEntry(eid)
+        val entry = dec.entry
+        val term = entry.kanji.firstOrNull() ?: entry.readings.firstOrNull().orEmpty()
+        if (term.isEmpty()) return null
+        val reading = entry.readingFor(term, dec.restr)
+        val glosses = entry.senses.flatMap { it.glosses }
+        val pos = entry.senses.flatMap { it.pos }.distinct()
+        return ReverseSearchResult(
+            entryId = eid,
+            term = term,
+            reading = reading,
+            glosses = glosses,
+            pos = pos,
+            rank = entry.rank,
+            isCommon = isCommon(eid),
+        )
+    }
+
+    /** Pre-warms or builds the reverse search index on a background thread. */
+    fun warmUpReverseIndex() {
+        if (reverseIndex != null) return
+        synchronized(reverseIndexLock) {
+            if (reverseIndex != null) return
+            val map = HashMap<String, MutableList<Int>>(30_000)
+            val ids = commonEntryIds
+            for (eid in ids) {
+                val dec = loadDecodedEntry(eid)
+                for (s in dec.entry.senses) {
+                    for (g in s.glosses) {
+                        for (token in g.lowercase().split(Regex("[^a-z0-9]+"))) {
+                            val t = token.trim()
+                            if (t.length >= 2 && t != "to" && t != "of" && t != "in" && t != "on" && t != "at" && t != "by" && t != "or" && t != "and" && t != "the" && t != "a" && t != "an") {
+                                map.getOrPut(t) { ArrayList(2) }.add(eid)
+                            }
+                        }
+                    }
+                }
+            }
+            val frozen = HashMap<String, IntArray>(map.size)
+            for ((k, v) in map) {
+                v.sortBy { freqRank(it) }
+                frozen[k] = v.distinct().toIntArray()
+            }
+            reverseIndex = frozen
+        }
     }
 
     companion object {

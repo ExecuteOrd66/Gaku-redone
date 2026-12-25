@@ -11,18 +11,25 @@ import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.UnderlineSpan
+import android.text.InputType
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import app.gaku.GakuApp
 import app.gaku.R
+import app.gaku.dictionary.ReverseSearchResult
 import app.gaku.engine.ImmersionState
 import app.gaku.model.CardContext
 import app.gaku.model.Grade
+import app.gaku.model.Kana
 import app.gaku.model.MiningAction
 import app.gaku.model.ParsedText
 import app.gaku.model.ParsedWord
@@ -44,9 +51,11 @@ class LookupActivity : BaseActivity(), WordActions {
     private val app get() = GakuApp.instance
     private lateinit var input: EditText
     private lateinit var tokens: TextView
+    private lateinit var reverseListHost: Col
     private lateinit var detailHost: FrameLayout
     private lateinit var detail: WordDetailView
     private var parsed: ParsedText? = null
+    private var currentFocusedWord: ParsedWord? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,21 +64,37 @@ class LookupActivity : BaseActivity(), WordActions {
         val initial = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             ?: intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         scrollPage {
-            input = add(EditText(context).apply { hint = "Japanese text"; setText(initial); minLines = 2; textSize = 18f }) as EditText
+            input = add(EditText(context).apply {
+                hint = "Japanese text or English keyword"
+                setText(initial)
+                minLines = 2
+                textSize = 18f
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                setRawInputType(InputType.TYPE_CLASS_TEXT)
+                setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
+                        parse()
+                        true
+                    } else false
+                }
+            }) as EditText
             row {
-                addView(context.filledButton("Parse", color(R.color.gaku_primary), color(R.color.gaku_on_primary)) { parse() }.apply {
+                addView(context.filledButton("Look up", color(R.color.gaku_primary), color(R.color.gaku_on_primary)) { parse() }.apply {
                     textSize = 14f; minHeight = px(44)
                 }, lp(0, weight = 1.2f) { marginEnd = px(6) })
                 addView(context.outlinedButton("🔊 Speak") {
-                    val t = input.text.toString().trim()
+                    val currentWord = currentFocusedWord?.reading?.ifEmpty { currentFocusedWord?.lemma }
+                    val t = currentWord ?: input.text.toString().trim()
                     if (t.isNotEmpty()) app.tts.speakAsync(t, app.settings.toTtsConfig())
                 }, lp(0, weight = 0.9f) { marginEnd = px(6) })
                 addView(context.outlinedButton("✦ Explain") {
-                    val t = input.text.toString().trim()
-                    if (t.isNotEmpty()) openHeliumDialog(t, null)
+                    val currentWord = currentFocusedWord?.lemma?.ifEmpty { currentFocusedWord?.surface }
+                    val t = currentFocusedWord?.let { "${it.lemma} 【${it.reading}】" } ?: input.text.toString().trim()
+                    if (t.isNotEmpty()) openHeliumDialog(t, currentWord)
                 }, lp(0, weight = 1f))
             }
             tokens = text("", 22f).apply { movementMethod = LinkMovementMethod.getInstance(); setLineSpacing(0f, 1.4f) }
+            reverseListHost = add(Col(context)) as Col
             detailHost = add(FrameLayout(context)) as FrameLayout
         }
         detail = WordDetailView(this, app.dictionary, dark = false).apply { actions = this@LookupActivity; showEditButton = false }
@@ -81,15 +106,109 @@ class LookupActivity : BaseActivity(), WordActions {
     private fun parse() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) return
-        lifecycleScope.launch {
-            tokens.text = "…"
-            val p = app.parse(t)
-            parsed = p
-            runCatching { CardCache.prefetch(p.words) }
-            renderTokens()
-            p.error?.let { detail.showMessage(it) }
-            p.words.firstOrNull { it.isLookupable }?.let { show(it) }
+        val hasJapanese = t.any { Kana.isJapanese(it) }
+        if (hasJapanese) {
+            reverseListHost.removeAllViews()
+            tokens.visibility = View.VISIBLE
+            lifecycleScope.launch {
+                tokens.text = "…"
+                val p = app.parse(t)
+                parsed = p
+                runCatching { CardCache.prefetch(p.words) }
+                renderTokens()
+                p.error?.let { detail.showMessage(it) }
+                p.words.firstOrNull { it.isLookupable }?.let { show(it) }
+            }
+        } else {
+            // English-to-Japanese Reverse Lookup (like Takaboto)
+            tokens.visibility = View.GONE
+            reverseListHost.removeAllViews()
+            detailHost.removeAllViews()
+            lifecycleScope.launch {
+                val searchingTv = TextView(this@LookupActivity).apply {
+                    text = "Searching English definitions for \"$t\"…"
+                    setTextColor(ink2())
+                    setPadding(0, px(12), 0, px(12))
+                }
+                reverseListHost.addView(searchingTv)
+                val results = withContext(Dispatchers.IO) {
+                    app.dictionary.reverseSearch(t, maxResults = 30)
+                }
+                reverseListHost.removeView(searchingTv)
+                if (results.isEmpty()) {
+                    reverseListHost.addView(TextView(this@LookupActivity).apply {
+                        text = "No Japanese dictionary matches found for \"$t\"."
+                        setTextColor(ink2())
+                        setPadding(0, px(12), 0, px(12))
+                    })
+                    return@launch
+                }
+                val headerTv = TextView(this@LookupActivity).apply {
+                    text = "Reverse lookup · ${results.size} matches:"
+                    textSize = 13f
+                    setTextColor(ink2())
+                    setPadding(0, px(8), 0, px(6))
+                }
+                reverseListHost.addView(headerTv)
+
+                results.forEach { res ->
+                    val parsedWord = toParsedWord(res)
+                    reverseListHost.card {
+                        (parent as? View)?.setOnClickListener { show(parsedWord) }
+                        row {
+                            gravity = Gravity.CENTER_VERTICAL
+                            addView(TextView(context).apply {
+                                text = res.term
+                                textSize = 18f
+                                setTypeface(null, Typeface.BOLD)
+                                setTextColor(context.ink())
+                            })
+                            if (res.reading.isNotEmpty() && res.reading != res.term) {
+                                addView(TextView(context).apply {
+                                    text = " 【${res.reading}】"
+                                    textSize = 14f
+                                    setTextColor(context.ink2())
+                                })
+                            }
+                            if (res.isCommon) {
+                                addView(TextView(context).apply {
+                                    text = " common "
+                                    textSize = 10f
+                                    setTextColor(color(R.color.gaku_on_primary))
+                                    background = rounded(color(R.color.gaku_primary), px(4).toFloat())
+                                }.apply {
+                                    (layoutParams as? LinearLayout.LayoutParams)?.marginStart = px(8)
+                                })
+                            }
+                        }
+                        if (res.pos.isNotEmpty()) {
+                            text(res.pos.joinToString(", "), 11.5f, color = color(R.color.gaku_accent))
+                        }
+                        text(res.glosses.take(3).joinToString("; "), 13.5f)
+                    }
+                }
+
+                val firstWord = toParsedWord(results.first())
+                show(firstWord)
+            }
         }
+    }
+
+    private fun toParsedWord(res: ReverseSearchResult): ParsedWord {
+        val entry = app.dictionary.entry(res.entryId)
+        return ParsedWord(
+            surface = res.term,
+            start = 0,
+            end = res.term.length,
+            lemma = res.term,
+            reading = res.reading,
+            senses = entry.senses,
+            status = app.userDb.status(res.term, res.reading),
+            pitchAccents = app.dictionary.pitch(res.term, res.reading),
+            deinflection = "",
+            source = "JMdict",
+            meta = mapOf("entries" to "${res.entryId}"),
+        )
     }
 
     private fun renderTokens() {
@@ -111,6 +230,7 @@ class LookupActivity : BaseActivity(), WordActions {
     }
 
     private fun show(w: ParsedWord) {
+        currentFocusedWord = w
         lifecycleScope.launch(Dispatchers.IO) { runCatching { app.immersion.recordLookup(w) } }
         detail.bind(w, Int.MAX_VALUE)
         if (detail.parent == null) detailHost.addView(detail, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(16) })

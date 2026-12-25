@@ -78,11 +78,23 @@ class Settings(context: Context) : SrsSettings {
     val snapEnabled get() = bool("snap_enabled", true)
     val showPresetBar get() = bool("show_preset_bar", true)
     val showFloatingToolbar get() = bool("show_floating_toolbar", true)
+    val popupScalePct: Int
+        get() = runCatching {
+            prefs.getInt("popup_scale_pct", 100)
+        }.getOrElse {
+            prefs.getString("popup_scale_pct", "100")?.toIntOrNull() ?: 100
+        }.coerceIn(70, 150)
+    var popupScale: Float
+        get() = popupScalePct / 100f
+        set(v) = prefs.edit().putInt("popup_scale_pct", (v * 100).toInt().coerceIn(70, 150)).apply()
     val borderColor get() = runCatching { Color.parseColor(str("border_color", "#3949AB")) }.getOrDefault(0xFF3949AB.toInt())
     val borderThicknessDp get() = str("border_thickness", "2").toIntOrNull()?.coerceIn(1, 8) ?: 2
     val underlineWords get() = bool("underline_words", true)
     val furiganaMode: FuriganaMode
         get() = FuriganaMode.fromPref(str("furigana_mode", "off"))
+    val furiganaPitchColors get() = bool("furigana_pitch_colors", true)
+    val activeLineFuriganaFocus get() = bool("active_line_furigana_focus", false)
+    val experimentalRasterPitchRecolor get() = bool("experimental_raster_pitch_recolor", false)
     val showOneTargetGlow get() = bool("show_1t_glow", true)
 
     var boxX: Int
@@ -153,6 +165,19 @@ class Settings(context: Context) : SrsSettings {
         get() = bool("helium_send_crop_image", false)
         set(v) = prefs.edit().putBoolean("helium_send_crop_image", v).apply()
     val heliumTargetLanguage get() = str("helium_target_language", HeliumConfig.DEFAULT_TARGET_LANGUAGE)
+
+    // Full screenshot capture & compression quality (5% to 90%)
+    var captureFullScreenshot: Boolean
+        get() = bool("capture_full_screenshot", true)
+        set(v) = prefs.edit().putBoolean("capture_full_screenshot", v).apply()
+
+    var screenshotQuality: Int
+        get() = prefs.getInt("screenshot_quality", 30).coerceIn(5, 90)
+        set(v) = prefs.edit().putInt("screenshot_quality", v.coerceIn(5, 90)).apply()
+
+    var screenshotRetentionDays: Int
+        get() = prefs.getString("screenshot_retention_days", "7")?.toIntOrNull() ?: 7
+        set(v) = prefs.edit().putString("screenshot_retention_days", v.toString()).apply()
 
     fun toHeliumConfig(): HeliumConfig {
         val preset = HeliumModelPreset.fromModelId(heliumModelPresetId) ?: HeliumModelPreset.GEMINI_HELIUM

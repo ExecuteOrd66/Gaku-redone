@@ -3,6 +3,7 @@ package app.gaku.overlay
 import android.util.Log
 import android.util.LruCache
 import app.gaku.GakuApp
+import app.gaku.cards.KanjiEtymology
 import app.gaku.model.Kana
 import app.gaku.model.KanjiInfo
 import app.gaku.model.ParsedText
@@ -64,7 +65,16 @@ object CardCache {
         val ids = w.meta["entries"]?.split(',')?.mapNotNull { it.toIntOrNull() }.orEmpty()
         val chars = w.lemma.filter { Kana.isKanji(it) }.map { it.toString() }.distinct().take(6)
         val kmap = runCatching { dict.kanjiBatch(chars) }.getOrDefault(emptyMap())
-        val kanji = chars.mapNotNull { kmap[it] }
+        val kanji = chars.mapNotNull { ch ->
+            kmap[ch]?.let { k ->
+                val etym = KanjiEtymology.getEtymology(k.literal, k.meanings)
+                val radStr = etym.radical?.let { "${it.glyph} (${it.jaName} · ${it.enMeaning})" }
+                k.copy(
+                    radical = radStr,
+                    etymology = "${etym.category} · ${etym.explanation}",
+                )
+            }
+        }
         val others = ids.drop(1).take(4).mapNotNull { id ->
             runCatching {
                 val e = dict.entry(id)
@@ -95,7 +105,9 @@ object CardCache {
         var w = if (m != null) app.dictionary.toWord(m, offset, status) else {
             val ch = text.substring(offset, offset + 1)
             if (!Kana.isKanji(ch[0])) return@withContext null
-            ParsedWord(ch, offset, offset + 1, ch, source = "kanji")
+            val ki = runCatching { app.dictionary.kanji(ch) }.getOrNull()
+            val rd = ki?.onyomi?.firstOrNull() ?: ki?.kunyomi?.firstOrNull() ?: ""
+            ParsedWord(ch, offset, offset + 1, ch, reading = rd, source = "kanji")
         }
         w = w.copy(meta = w.meta + (NESTED to "1"))
         w = runCatching { app.imported.enrich(ParsedText(text, listOf(w), "lookup"), app.settings.definitionLanguage).words.first() }.getOrDefault(w)

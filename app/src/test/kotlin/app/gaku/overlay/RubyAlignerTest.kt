@@ -171,4 +171,76 @@ class RubyAlignerTest {
         assertTrue(RubyAligner.align("静か", "静か", "").isEmpty())
         assertTrue(RubyAligner.align("", "", "しずか").isEmpty())
     }
+
+    @Test
+    fun pitchAccentCategories_assignCorrectPatternsAndColors() {
+        // Atamadaka (accent 1) -> Red
+        val atamadaka = RubyAligner.align("命", "命", "いのち", pitchAccents = listOf(1), dark = true)
+        assertEquals(1, atamadaka.size)
+        assertEquals(app.gaku.cards.Hatsuon.Pattern.ATAMADAKA, atamadaka[0].pitchPattern)
+        assertEquals(RubyAligner.pitchColor(app.gaku.cards.Hatsuon.Pattern.ATAMADAKA, dark = true), atamadaka[0].pitchColor)
+
+        // Nakadaka (accent 2 on 3-mora word) -> Orange
+        val nakadaka = RubyAligner.align("心", "心", "こころ", pitchAccents = listOf(2), dark = true)
+        assertEquals(1, nakadaka.size)
+        assertEquals(app.gaku.cards.Hatsuon.Pattern.NAKADAKA, nakadaka[0].pitchPattern)
+        assertEquals(RubyAligner.pitchColor(app.gaku.cards.Hatsuon.Pattern.NAKADAKA, dark = true), nakadaka[0].pitchColor)
+
+        // Odaka (accent 2 on 2-mora word) -> Green
+        val odaka = RubyAligner.align("花", "花", "はな", pitchAccents = listOf(2), dark = true)
+        assertEquals(1, odaka.size)
+        assertEquals(app.gaku.cards.Hatsuon.Pattern.ODAKA, odaka[0].pitchPattern)
+        assertEquals(RubyAligner.pitchColor(app.gaku.cards.Hatsuon.Pattern.ODAKA, dark = true), odaka[0].pitchColor)
+
+        // Heiban (accent 0) -> Blue
+        val heiban = RubyAligner.align("桜", "桜", "さくら", pitchAccents = listOf(0), dark = true)
+        assertEquals(1, heiban.size)
+        assertEquals(app.gaku.cards.Hatsuon.Pattern.HEIBAN, heiban[0].pitchPattern)
+        assertEquals(RubyAligner.pitchColor(app.gaku.cards.Hatsuon.Pattern.HEIBAN, dark = true), heiban[0].pitchColor)
+    }
+
+    @Test
+    fun multiLineSpacingConstraints_preventsOverlappingLineAbove() {
+        val target = android.graphics.RectF(100f, 120f, 140f, 150f)
+        // Line above ends at Y=115, available gap is 120 - 115 = 5px (tight!)
+        val tightConstraint = SpacingConstraint(
+            hasLineAbove = true,
+            lineAboveBottom = 115f,
+            isActiveLine = false,
+            isDense = true,
+        )
+        // When badge needs 16px height, clearance of 5px is insufficient -> non-active line is suppressed
+        org.junit.Assert.assertFalse(
+            RubyAligner.shouldRenderRuby(
+                targetRect = target,
+                vertical = false,
+                constraint = tightConstraint,
+                estimatedPillHeight = 16f,
+                estimatedPillWidth = 30f,
+                minClearance = 2f,
+            )
+        )
+
+        // When focused on active line, ruby is allowed and clamped
+        val activeConstraint = tightConstraint.copy(isActiveLine = true)
+        org.junit.Assert.assertTrue(
+            RubyAligner.shouldRenderRuby(
+                targetRect = target,
+                vertical = false,
+                constraint = activeConstraint,
+                estimatedPillHeight = 16f,
+                estimatedPillWidth = 30f,
+                minClearance = 2f,
+            )
+        )
+
+        // Top is clamped so it never overlaps lineAboveBottom
+        val (clampedTop, _) = RubyAligner.clampHorizontalRubyTop(
+            preferredTop = 100f,
+            pillH = 16f,
+            constraint = activeConstraint,
+            minMargin = 1.5f,
+        )
+        org.junit.Assert.assertTrue("Clamped top ($clampedTop) must be >= lineAboveBottom + margin (116.5)", clampedTop >= 116.5f)
+    }
 }
