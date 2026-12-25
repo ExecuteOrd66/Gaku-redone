@@ -292,7 +292,7 @@ def batch_generate_patches(
     manifest_packages = []
     sha256_lines = []
 
-    clean_version = tag_name.removePrefix("v").split("-huawei")[0]
+    clean_version = tag_name.removeprefix("v").split("-huawei")[0]
 
     for new_apk in sorted(new_apks, key=lambda p: p.name):
         abi, flavor = extract_abi_and_flavor(new_apk.name)
