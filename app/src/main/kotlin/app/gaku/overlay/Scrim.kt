@@ -7,13 +7,56 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 
+internal enum class ScrimTouchTarget { JOYCON, CAPTURE, OUTSIDE }
+
+internal object ScrimHitRouter {
+    fun resolveTarget(
+        rawX: Int,
+        rawY: Int,
+        joyconLeft: Int,
+        joyconTop: Int,
+        joyconRight: Int,
+        joyconBottom: Int,
+        joyconAttached: Boolean,
+        captureLeft: Int,
+        captureTop: Int,
+        captureRight: Int,
+        captureBottom: Int,
+        captureAttached: Boolean,
+    ): ScrimTouchTarget {
+        if (joyconAttached &&
+            joyconRight > joyconLeft &&
+            joyconBottom > joyconTop &&
+            rawX >= joyconLeft && rawX < joyconRight &&
+            rawY >= joyconTop && rawY < joyconBottom
+        ) {
+            return ScrimTouchTarget.JOYCON
+        }
+        if (captureAttached &&
+            captureRight > captureLeft &&
+            captureBottom > captureTop &&
+            rawX >= captureLeft && rawX < captureRight &&
+            rawY >= captureTop && rawY < captureBottom
+        ) {
+            return ScrimTouchTarget.CAPTURE
+        }
+        return ScrimTouchTarget.OUTSIDE
+    }
+}
+
 /**
  * Full-screen transparent window placed just below the popups (scrim < popup) while one is open. It swallows every touch
- * so nothing reaches the app underneath: a tap outside closes the popups, while gestures that start inside the capture
- * box are forwarded to [capture] (coordinates translated) so word taps, double-tap OCR, long-press and grips keep working.
+ * so nothing reaches the app underneath: a tap outside closes the popups, while gestures that start inside [joycon]
+ * (checked first so Joycon taps/drags never leak into the capture box) or inside the capture box are forwarded with
+ * translated coordinates.
  */
 @SuppressLint("ViewConstructor")
-class Scrim(context: Context, private val capture: () -> View?, private val onOutsideTap: () -> Unit) : View(context) {
+class Scrim(
+    context: Context,
+    private val capture: () -> View?,
+    private val onOutsideTap: () -> Unit,
+    private val joycon: () -> View? = { null },
+) : View(context) {
 
     private val wm = context.getSystemService(WindowManager::class.java)
     private val params = Overlay.params(1, 1)
@@ -48,11 +91,42 @@ class Scrim(context: Context, private val capture: () -> View?, private val onOu
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                forwarding = null; outsideDown = false
+                forwarding = null
+                outsideDown = false
+                val rx = e.rawX.toInt()
+                val ry = e.rawY.toInt()
+                val joy = joycon()?.takeIf { it.isAttachedToWindow }
+                val jr = joy?.let { Overlay.screenRect(it) }
                 val cap = capture()?.takeIf { it.isAttachedToWindow }
-                val r = cap?.let { Overlay.screenRect(it) }
-                if (cap != null && r != null && r.contains(e.rawX.toInt(), e.rawY.toInt())) { forwarding = cap; forwardOrigin = r }
-                else outsideDown = true
+                val cr = cap?.let { Overlay.screenRect(it) }
+                when (
+                    ScrimHitRouter.resolveTarget(
+                        rawX = rx,
+                        rawY = ry,
+                        joyconLeft = jr?.left ?: 0,
+                        joyconTop = jr?.top ?: 0,
+                        joyconRight = jr?.right ?: 0,
+                        joyconBottom = jr?.bottom ?: 0,
+                        joyconAttached = joy != null && jr != null,
+                        captureLeft = cr?.left ?: 0,
+                        captureTop = cr?.top ?: 0,
+                        captureRight = cr?.right ?: 0,
+                        captureBottom = cr?.bottom ?: 0,
+                        captureAttached = cap != null && cr != null,
+                    )
+                ) {
+                    ScrimTouchTarget.JOYCON -> {
+                        forwarding = joy
+                        forwardOrigin = jr!!
+                    }
+                    ScrimTouchTarget.CAPTURE -> {
+                        forwarding = cap
+                        forwardOrigin = cr!!
+                    }
+                    ScrimTouchTarget.OUTSIDE -> {
+                        outsideDown = true
+                    }
+                }
             }
         }
         val target = forwarding

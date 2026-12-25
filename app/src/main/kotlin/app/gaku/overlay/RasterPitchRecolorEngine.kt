@@ -1690,13 +1690,131 @@ object RasterPitchRecolorEngine {
     // Overlay Bitmap Generation (Pass 0 Line Consensus + Safe Padded Boxes)
     // -----------------------------------------------------------------------------------------
 
-    private class PendingBox(
+    internal class PendingBox(
         val bounds: IntArray, // [bx0, by0, bx1, by1]
         val colorDarkBg: Int,
         val colorLightBg: Int,
         val charLabel: Char?,
         val vertical: Boolean,
     )
+
+    internal class PreparedLineGroup(
+        val boxes: List<PendingBox>,
+        val rawBounds: List<IntArray>,
+        val paddedBounds: List<IntArray>,
+    )
+
+    /**
+     * Computes the tight union bounding rect `[uX0, uY0, uX1, uY1]` covering all raw and padded
+     * boxes across [preparedGroups], clamped to `[0, bw] × [0, bh]`. Returns `null` if empty.
+     */
+    internal fun computeTightUnionBounds(
+        preparedGroups: List<PreparedLineGroup>,
+        bw: Int,
+        bh: Int,
+    ): IntArray? {
+        var uX0 = Int.MAX_VALUE
+        var uY0 = Int.MAX_VALUE
+        var uX1 = Int.MIN_VALUE
+        var uY1 = Int.MIN_VALUE
+        for (pg in preparedGroups) {
+            for (b in pg.rawBounds) {
+                if (b[2] - b[0] <= 2 || b[3] - b[1] <= 2) continue
+                if (b[0] < uX0) uX0 = b[0]
+                if (b[1] < uY0) uY0 = b[1]
+                if (b[2] > uX1) uX1 = b[2]
+                if (b[3] > uY1) uY1 = b[3]
+            }
+            for (p in pg.paddedBounds) {
+                if (p[2] - p[0] <= 2 || p[3] - p[1] <= 2) continue
+                if (p[0] < uX0) uX0 = p[0]
+                if (p[1] < uY0) uY0 = p[1]
+                if (p[2] > uX1) uX1 = p[2]
+                if (p[3] > uY1) uY1 = p[3]
+            }
+        }
+        if (uX0 == Int.MAX_VALUE) return null
+        val x0 = uX0.coerceIn(0, bw)
+        val y0 = uY0.coerceIn(0, bh)
+        val x1 = uX1.coerceIn(x0, bw)
+        val y1 = uY1.coerceIn(y0, bh)
+        if (x1 - x0 <= 2 || y1 - y0 <= 2) return null
+        return intArrayOf(x0, y0, x1, y1)
+    }
+
+    /**
+     * Pure-JVM pipeline executing Pass 0 line consensus + per-box [recolorBoxFast] strictly inside
+     * the tight union sub-region `[uX0, uY0, uX0 + uW, uY0 + uH]` of the source crop.
+     */
+    internal fun recolorPreparedLineGroups(
+        srcSub: IntArray,
+        outSub: IntArray,
+        uX0: Int,
+        uY0: Int,
+        uW: Int,
+        uH: Int,
+        preparedGroups: List<PreparedLineGroup>,
+        scratch: ScratchBuffer,
+        saliencyLookup: (Char) -> CoarseSaliency16? = ::getCoarseSaliency16,
+    ): Boolean {
+        var hasDrawnAny = false
+        for (pg in preparedGroups) {
+            val group = pg.boxes
+            if (group.isEmpty()) continue
+            val rawBounds = pg.rawBounds
+            val padded = pg.paddedBounds
+
+            // Pass 0: Lightweight line-level style consensus probe
+            val probes = ArrayList<BoxStyleProbe>(group.size)
+            for (b in rawBounds) {
+                probes.add(
+                    probeBoxStyle(
+                        srcFullPixels = srcSub,
+                        bw = uW,
+                        bh = uH,
+                        x0 = b[0] - uX0,
+                        y0 = b[1] - uY0,
+                        W = b[2] - b[0],
+                        H = b[3] - b[1],
+                        scratch = scratch,
+                    ),
+                )
+            }
+            val linePrior = buildLineStylePrior(probes)
+
+            for (i in group.indices) {
+                val entry = group[i]
+                val p = padded[i]
+                val px0 = p[0]; val py0 = p[1]
+                val pW = p[2] - px0; val pH = p[3] - py0
+                if (pW <= 2 || pH <= 2) continue
+
+                val sal = entry.charLabel?.let(saliencyLookup)
+                val recolored = recolorBoxFast(
+                    srcFullPixels = srcSub,
+                    outFullPixels = outSub,
+                    bw = uW,
+                    bh = uH,
+                    bx0 = px0 - uX0,
+                    by0 = py0 - uY0,
+                    W = pW,
+                    H = pH,
+                    pitchColor = entry.colorDarkBg,
+                    scratch = scratch,
+                    pitchColorLightBg = entry.colorLightBg,
+                    saliencyCore16 = sal?.core,
+                    saliencyEnv16 = sal?.env,
+                    coreX0 = p[4],
+                    coreY0 = p[5],
+                    coreX1 = p[6],
+                    coreY1 = p[7],
+                    linePrior = linePrior,
+                )
+                if (recolored) hasDrawnAny = true
+            }
+        }
+        return hasDrawnAny
+    }
 
     /**
      * Generates a transparent overlay Bitmap of size `(bw x bh)` where words with known pitch accents
@@ -1719,13 +1837,7 @@ object RasterPitchRecolorEngine {
         val bh = cropBitmap.height
         if (bw <= 4 || bh <= 4) return null
 
-        val srcPixels = IntArray(bw * bh)
-        cropBitmap.getPixels(srcPixels, 0, bw, 0, 0, bw, bh)
-        val outPixels = IntArray(bw * bh) // 0x00000000 (transparent)
-
-        val scratch = threadScratch.get() ?: ScratchBuffer()
-
-        // Group mapped crop boxes by OCR lineIndex for Pass 0 line consensus & sibling-clamped padding
+        // Group mapped crop boxes by OCR lineIndex BEFORE touching any bitmap pixels
         val lineGroups = LinkedHashMap<Int, MutableList<PendingBox>>()
         for (ow in words) {
             if (!ow.word.isLookupable || ow.word.pitchAccents.isEmpty()) continue
@@ -1772,59 +1884,44 @@ object RasterPitchRecolorEngine {
                 )
             }
         }
+        if (lineGroups.isEmpty()) return null
 
-        var hasDrawnAny = false
+        // Precompute sibling-clamped padded boxes and tight union rect [uX0, uY0, uX1, uY1]
+        val preparedGroups = ArrayList<PreparedLineGroup>(lineGroups.size)
         for (group in lineGroups.values) {
             if (group.isEmpty()) continue
             val vertical = group.any { it.vertical }
             val rawBounds = group.map { it.bounds }
-
-            // Pass 0: Lightweight line-level style consensus probe
-            val probes = ArrayList<BoxStyleProbe>(group.size)
-            for (b in rawBounds) {
-                probes.add(probeBoxStyle(srcPixels, bw, bh, b[0], b[1], b[2] - b[0], b[3] - b[1], scratch))
-            }
-            val linePrior = buildLineStylePrior(probes)
-
-            // Safe sibling-clamped padded boxes for clipped stroke-tip continuation
             val padded = computeSafePaddedBoxes(rawBounds, bw, bh, vertical)
-
-            for (i in group.indices) {
-                val entry = group[i]
-                val p = padded[i]
-                val px0 = p[0]; val py0 = p[1]
-                val pW = p[2] - px0; val pH = p[3] - py0
-                if (pW <= 2 || pH <= 2) continue
-
-                val sal = entry.charLabel?.let { getCoarseSaliency16(it) }
-                val recolored = recolorBoxFast(
-                    srcFullPixels = srcPixels,
-                    outFullPixels = outPixels,
-                    bw = bw,
-                    bh = bh,
-                    bx0 = px0,
-                    by0 = py0,
-                    W = pW,
-                    H = pH,
-                    pitchColor = entry.colorDarkBg,
-                    scratch = scratch,
-                    pitchColorLightBg = entry.colorLightBg,
-                    saliencyCore16 = sal?.core,
-                    saliencyEnv16 = sal?.env,
-                    coreX0 = p[4],
-                    coreY0 = p[5],
-                    coreX1 = p[6],
-                    coreY1 = p[7],
-                    linePrior = linePrior,
-                )
-                if (recolored) hasDrawnAny = true
-            }
+            preparedGroups.add(PreparedLineGroup(group, rawBounds, padded))
         }
+        val union = computeTightUnionBounds(preparedGroups, bw, bh) ?: return null
+        val uX0 = union[0]
+        val uY0 = union[1]
+        val uW = union[2] - uX0
+        val uH = union[3] - uY0
 
+        // Copy and allocate ONLY the tight union sub-region (uW × uH)
+        val srcSub = IntArray(uW * uH)
+        cropBitmap.getPixels(srcSub, 0, uW, uX0, uY0, uW, uH)
+        val outSub = IntArray(uW * uH) // 0x00000000 (transparent)
+
+        val scratch = threadScratch.get() ?: ScratchBuffer()
+        val hasDrawnAny = recolorPreparedLineGroups(
+            srcSub = srcSub,
+            outSub = outSub,
+            uX0 = uX0,
+            uY0 = uY0,
+            uW = uW,
+            uH = uH,
+            preparedGroups = preparedGroups,
+            scratch = scratch,
+        )
         if (!hasDrawnAny) return null
 
+        // Preserve (bw × bh) overlayBmp dimensions for 0.0px alignment while blitting only dirty union rows
         val overlayBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        overlayBmp.setPixels(outPixels, 0, bw, 0, 0, bw, bh)
+        overlayBmp.setPixels(outSub, 0, uW, uX0, uY0, uW, uH)
         return overlayBmp
     }
 

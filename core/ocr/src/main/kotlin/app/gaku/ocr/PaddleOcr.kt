@@ -117,54 +117,58 @@ class PaddleOcr(
     fun recognize(src: Bitmap, direction: TextDirection = TextDirection.AUTO): OcrResult {
         val t0 = System.nanoTime()
         val bmp = if (src.config != Bitmap.Config.ARGB_8888) src.copy(Bitmap.Config.ARGB_8888, false) else src
-        var preNs = 0L
-        var detInferNs = 0L
-        var dbPostNs = 0L
-        var recInferNs = 0L
-        var ctcNs = 0L
+        try {
+            var preNs = 0L
+            var detInferNs = 0L
+            var dbPostNs = 0L
+            var recInferNs = 0L
+            var ctcNs = 0L
 
-        val detTiming = DetStageTimings()
-        val boxes = detect(bmp, detTiming)
-        preNs += detTiming.preNs
-        detInferNs += detTiming.inferNs
-        dbPostNs += detTiming.postNs
-        val t1 = System.nanoTime()
+            val detTiming = DetStageTimings()
+            val boxes = detect(bmp, detTiming)
+            preNs += detTiming.preNs
+            detInferNs += detTiming.inferNs
+            dbPostNs += detTiming.postNs
+            val t1 = System.nanoTime()
 
-        val recTiming = RecStageTimings()
-        val lines = ArrayList<OcrLine>(boxes.size)
-        for (b in boxes) {
-            val vertical = when (direction) {
-                TextDirection.VERTICAL -> true
-                TextDirection.HORIZONTAL -> false
-                TextDirection.AUTO -> b.height() >= b.width() * 1.5f
+            val recTiming = RecStageTimings()
+            val lines = ArrayList<OcrLine>(boxes.size)
+            for (b in boxes) {
+                val vertical = when (direction) {
+                    TextDirection.VERTICAL -> true
+                    TextDirection.HORIZONTAL -> false
+                    TextDirection.AUTO -> b.height() >= b.width() * 1.5f
+                }
+                val line = recognizeLine(bmp, b, vertical, recTiming) ?: continue
+                if (line.chars.isNotEmpty()) lines.add(line)
             }
-            val line = recognizeLine(bmp, b, vertical, recTiming) ?: continue
-            if (line.chars.isNotEmpty()) lines.add(line)
-        }
-        preNs += recTiming.preNs
-        recInferNs += recTiming.inferNs
-        ctcNs += recTiming.ctcNs
-        val t2 = System.nanoTime()
+            preNs += recTiming.preNs
+            recInferNs += recTiming.inferNs
+            ctcNs += recTiming.ctcNs
+            val t2 = System.nanoTime()
 
-        val ordered = orderLines(lines)
-        val timings = linkedMapOf(
-            "pre" to preNs / 1_000_000L,
-            "det" to (t1 - t0) / 1_000_000L,
-            "detInfer" to detInferNs / 1_000_000L,
-            "dbPost" to dbPostNs / 1_000_000L,
-            "rec" to (t2 - t1) / 1_000_000L,
-            "recInfer" to recInferNs / 1_000_000L,
-            "ctc" to ctcNs / 1_000_000L,
-            "total" to (t2 - t0) / 1_000_000L,
-        )
-        telemetry?.let { lastTelemetry = it.copy(stageTimingsMs = timings) }
-        return OcrResult(
-            lines = ordered,
-            imageWidth = bmp.width,
-            imageHeight = bmp.height,
-            backend = description,
-            timingsMs = timings,
-        )
+            val ordered = orderLines(lines)
+            val timings = linkedMapOf(
+                "pre" to preNs / 1_000_000L,
+                "det" to (t1 - t0) / 1_000_000L,
+                "detInfer" to detInferNs / 1_000_000L,
+                "dbPost" to dbPostNs / 1_000_000L,
+                "rec" to (t2 - t1) / 1_000_000L,
+                "recInfer" to recInferNs / 1_000_000L,
+                "ctc" to ctcNs / 1_000_000L,
+                "total" to (t2 - t0) / 1_000_000L,
+            )
+            telemetry?.let { lastTelemetry = it.copy(stageTimingsMs = timings) }
+            return OcrResult(
+                lines = ordered,
+                imageWidth = bmp.width,
+                imageHeight = bmp.height,
+                backend = description,
+                timingsMs = timings,
+            )
+        } finally {
+            if (bmp !== src) bmp.recycle()
+        }
     }
 
     /**
@@ -567,9 +571,14 @@ class PaddleOcr(
 
     private fun recognizeLine(bmp: Bitmap, r: Rect, vertical: Boolean, timings: RecStageTimings): OcrLine? {
         if (r.width() < 2 || r.height() < 2) return null
+        val lineBox = Box(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
+        if (!vertical) {
+            recognizeHorizontalLineFromCachedFrame(bmp, r, timings)?.let { chars ->
+                return OcrLine(chars, lineBox, vertical = false)
+            }
+        }
         val crop = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
         try {
-            val lineBox = Box(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
             if (!vertical) {
                 val chars = decodeSegments(horizontalSegments(crop), crop, r, timings)
                 return OcrLine(chars, lineBox, vertical = false)
@@ -595,6 +604,81 @@ class PaddleOcr(
             return OcrLine(finalChars, lineBox, vertical = true)
         } finally {
             crop.recycle()
+        }
+    }
+
+    /**
+     * Zero-copy horizontal line recognition directly from [scratch.rgbaDirectBuf] populated during
+     * [detect]. Eliminates per-line `Bitmap.createBitmap` and `copyPixelsToBuffer` for both
+     * single-segment (common case) and multi-cut horizontal lines.
+     */
+    private fun recognizeHorizontalLineFromCachedFrame(
+        bmp: Bitmap,
+        r: Rect,
+        timings: RecStageTimings,
+    ): List<OcrChar>? {
+        val w = r.width()
+        val h = r.height()
+        if (!NativeOcrOps.isNativeActive || !NativeOcrOps.canUseCachedFrameRoi(r.left, r.top, w, h, scratch)) {
+            return null
+        }
+        val maxW = (recW.toFloat() * h / recH * 0.96f).toInt().coerceAtLeast(h)
+        val lineLeft = r.left.toFloat()
+        val lineTop = r.top.toFloat()
+        if (w <= maxW) {
+            val (decoded, nw) = recognizeSegmentFromCachedFrame(r.left, r.top, w, h, timings) ?: return null
+            val chars = ArrayList<OcrChar>(decoded.size)
+            appendHorizontalDecodedChars(decoded, nw, 0, w, h, lineLeft, lineTop, chars)
+            return chars
+        }
+        val px = scratch.ensureArgbPixels(w * h)
+        bmp.getPixels(px, 0, w, r.left, r.top, w, h)
+        val ink = computeAdaptiveColumnProjection(px, w, h)
+        val cuts = computeHorizontalCuts(ink, w, maxW)
+        val chars = ArrayList<OcrChar>()
+        for (k in 0 until cuts.size - 1) {
+            val x0 = cuts[k]
+            val x1 = cuts[k + 1]
+            val sw = x1 - x0
+            val (decoded, nw) = recognizeSegmentFromCachedFrame(r.left + x0, r.top, sw, h, timings) ?: return null
+            appendHorizontalDecodedChars(decoded, nw, x0, x1, h, lineLeft, lineTop, chars)
+        }
+        return chars
+    }
+
+    private fun appendHorizontalDecodedChars(
+        decoded: List<Decoded>,
+        nw: Int,
+        x0: Int,
+        x1: Int,
+        h: Int,
+        lineLeft: Float,
+        lineTop: Float,
+        out: MutableList<OcrChar>,
+    ) {
+        if (decoded.isEmpty()) return
+        val segW = (x1 - x0).toFloat()
+        val toCrop = segW / nw
+        val n = decoded.size
+        val cs = FloatArray(n) { i -> x0 + decoded[i].center * toCrop }
+        val half = h * 0.5f
+        val x0f = x0.toFloat()
+        val x1f = x1.toFloat()
+        val hf = h.toFloat()
+        for (i in 0 until n) {
+            val dch = decoded[i]
+            if (dch.text.isBlank()) continue
+            val c = cs[i]
+            val l = if (i == 0) max(x0f, c - half) else (cs[i - 1] + c) / 2f
+            val rr = if (i == n - 1) min(x1f, c + half) else (c + cs[i + 1]) / 2f
+            out.add(
+                OcrChar(
+                    text = dch.text,
+                    prob = dch.prob,
+                    box = Box(l, 0f, max(rr, l + 1f), hf).offset(lineLeft, lineTop),
+                    candidates = dch.candidates,
+                )
+            )
         }
     }
 
@@ -784,7 +868,43 @@ class PaddleOcr(
         )
         val tPre1 = System.nanoTime()
         timings.preNs += (tPre1 - tPre0)
+        return runRecAndDecode(nw, timings, tPre1)
+    }
 
+    private fun recognizeSegmentFromCachedFrame(
+        srcX: Int,
+        srcY: Int,
+        srcW: Int,
+        srcH: Int,
+        timings: RecStageTimings,
+    ): Pair<List<Decoded>, Int>? {
+        val nw = min(recW, ceil(recH.toFloat() * srcW / srcH).toInt()).coerceAtLeast(1)
+        val nchw = rec.inputLayout != TensorLayout.NHWC
+
+        val tPre0 = System.nanoTime()
+        val ok = NativeOcrOps.recPreprocessFromCachedFrameRgba(
+            srcX = srcX,
+            srcY = srcY,
+            srcW = srcW,
+            srcH = srcH,
+            recW = recW,
+            recH = recH,
+            nw = nw,
+            nchw = nchw,
+            dst = recInputBuf,
+            scratch = scratch,
+        )
+        if (!ok) return null
+        val tPre1 = System.nanoTime()
+        timings.preNs += (tPre1 - tPre0)
+        return runRecAndDecode(nw, timings, tPre1)
+    }
+
+    private fun runRecAndDecode(
+        nw: Int,
+        timings: RecStageTimings,
+        tPre1: Long,
+    ): Pair<List<Decoded>, Int> {
         val out = rec.run(recInputBuf) // [T, C] softmax
         val tInf1 = System.nanoTime()
         timings.inferNs += (tInf1 - tPre1)
@@ -821,8 +941,12 @@ class PaddleOcr(
             cands.add(Candidate(s, raw.candProbs[j], CandidateSource.MODEL))
         }
         if (cands.none { it.text == text }) cands.add(0, Candidate(text, raw.prob, CandidateSource.MODEL))
-        val have = cands.mapTo(HashSet()) { it.text }
-        for (l in Lookalikes.of(text)) if (have.add(l)) cands.add(Candidate(l, 0f, CandidateSource.LOOKALIKE))
+        val lookalikes = Lookalikes.of(text)
+        if (lookalikes.isNotEmpty()) {
+            val have = HashSet<String>(cands.size + lookalikes.size)
+            for (c in cands) have.add(c.text)
+            for (l in lookalikes) if (have.add(l)) cands.add(Candidate(l, 0f, CandidateSource.LOOKALIKE))
+        }
         return Decoded(text, raw.prob, raw.center, cands)
     }
 
@@ -855,17 +979,13 @@ class PaddleOcr(
     private fun borderColor(b: Bitmap): Int {
         val w = b.width
         val h = b.height
-        val ls = IntArray((w + h) * 2)
-        var n = 0
-        for (x in 0 until w) {
-            ls[n++] = b.getPixel(x, 0)
-            ls[n++] = b.getPixel(x, h - 1)
-        }
-        for (y in 0 until h) {
-            ls[n++] = b.getPixel(0, y)
-            ls[n++] = b.getPixel(w - 1, y)
-        }
-        val sorted = ls.copyOf(n).sortedBy { luminance(it) }
+        val n = (w + h) * 2
+        val ls = IntArray(n)
+        b.getPixels(ls, 0, w, 0, 0, w, 1)
+        b.getPixels(ls, w, w, 0, h - 1, w, 1)
+        b.getPixels(ls, w * 2, 1, 0, 0, 1, h)
+        b.getPixels(ls, w * 2 + h, 1, w - 1, 0, 1, h)
+        val sorted = ls.sortedBy { luminance(it) }
         return sorted[n / 2] or Color.BLACK
     }
 
@@ -876,7 +996,7 @@ class PaddleOcr(
     private fun adaptiveRowValleyProjection(b: Bitmap): IntArray {
         val w = b.width
         val h = b.height
-        val px = IntArray(w * h)
+        val px = scratch.ensureArgbPixels(w * h)
         b.getPixels(px, 0, w, 0, 0, w, h)
         return computeAdaptiveRowProjection(px, w, h)
     }
@@ -884,7 +1004,7 @@ class PaddleOcr(
     private fun adaptiveColumnProjection(b: Bitmap): IntArray {
         val w = b.width
         val h = b.height
-        val px = IntArray(w * h)
+        val px = scratch.ensureArgbPixels(w * h)
         b.getPixels(px, 0, w, 0, 0, w, h)
         return computeAdaptiveColumnProjection(px, w, h)
     }
@@ -892,6 +1012,28 @@ class PaddleOcr(
     companion object {
         const val DEFAULT_VERTICAL_FALLBACK_CONF = 0.72f
         private const val MIN_CAND_PROB = 0.0005f
+
+        internal fun computeHorizontalCuts(ink: IntArray, w: Int, maxW: Int): IntArray {
+            val cuts = ArrayList<Int>(4)
+            cuts.add(0)
+            var x = 0
+            while (w - x > maxW) {
+                val lo = x + (maxW * 0.75f).toInt()
+                val hi = x + maxW
+                var best = hi
+                var bestV = Int.MAX_VALUE
+                for (c in lo until hi) {
+                    if (ink[c] < bestV) {
+                        bestV = ink[c]
+                        best = c
+                    }
+                }
+                x = best
+                cuts.add(x)
+            }
+            cuts.add(w)
+            return cuts.toIntArray()
+        }
 
         /** charset = blank + dictionary lines + space (PaddleOCR CTCLabelDecode with use_space_char). */
         fun loadCharset(lines: List<String>): List<String> = buildList {

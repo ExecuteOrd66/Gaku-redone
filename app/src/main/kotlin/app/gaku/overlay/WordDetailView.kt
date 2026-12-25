@@ -60,6 +60,21 @@ interface WordActions {
     fun onNudgeSpan(word: ParsedWord, deltaStart: Int) {}
 }
 
+/**
+ * Resolves the TTS utterance text for word-popup vs sentence speak buttons:
+ * - `speakSentence == false` -> specific word only (`reading`, falling back to `lemma`, then `surface`).
+ * - `speakSentence == true` -> sentence context, falling back to the specific word only when blank.
+ */
+internal fun resolveWordSpeakText(
+    word: ParsedWord,
+    sentence: String?,
+    speakSentence: Boolean,
+): String {
+    val wordText = word.reading.ifBlank { word.lemma.ifBlank { word.surface } }.trim()
+    if (!speakSentence) return wordText
+    return sentence?.trim().orEmpty().ifBlank { wordText }
+}
+
 /** ScrollView that wraps its content up to [maxHeight] in a single measure pass. */
 private class MaxHeightScrollView(context: Context) : ScrollView(context) {
     var maxHeight = Int.MAX_VALUE
@@ -189,13 +204,12 @@ class WordDetailView(
 
         val topBtns = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
-        // Audio button
+        // Audio button (specific word TTS; sentence TTS lives on the top Speak button)
         audioBtn.apply {
             setPadding((g * 0.65f).toInt(), (g * 0.2f).toInt(), (g * 0.65f).toInt(), (g * 0.2f).toInt())
             background = pill(surface, hair)
-            contentDescription = "Speak sentence context"
-            setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = true) } }
-            setOnLongClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) }; true }
+            contentDescription = "Speak word"
+            setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) } }
         }
         topBtns.addView(audioBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             marginEnd = (g * 0.35f).toInt()
@@ -868,7 +882,6 @@ class WordDetailView(
         secondaryChip("⧉ Copy") { actions?.onCopy(w) }
         secondaryChip("＋ Anki", fg = if (dark) Palette.MATCHA.lighten() else Palette.MATCHA) { actions?.onAnki(w) }
         if (showEditButton && w.meta[CardCache.NESTED] == null) secondaryChip("✎ Edit") { actions?.onEditText() }
-        secondaryChip("🔊 Sent.") { actions?.onSpeak(w, speakSentence = true) }
         if (!w.status.isNew) secondaryChip("↺ Reset") { actions?.onMine(w, MiningAction.RESET) }
     }
 

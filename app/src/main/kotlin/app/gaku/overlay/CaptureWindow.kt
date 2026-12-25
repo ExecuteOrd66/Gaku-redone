@@ -113,9 +113,40 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     private var rasterRecolorBitmap: Bitmap? = null
     private var rasterDestRect: RectF? = null
     private val rasterFallbackDestRect = RectF()
-    private val bgSampleRect = RectF()
     private val rasterBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val hasRasterRecolor: Boolean
+        get() = rasterRecolorBitmap?.let { !it.isRecycled } == true
     var backgroundBitmap: Bitmap? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                clearFuriStyleCache()
+            }
+        }
+
+    // Reusable scratch buffers and per-content caches so repeated onDraw frames
+    // (e.g. Joycon cursor movement) perform zero bitmap.getPixels() calls or allocations.
+    private val furiFontMetrics = Paint.FontMetrics()
+    private val mappedSampleBounds = IntArray(4)
+    private val ovSampleBounds = IntArray(4)
+    private var bgPixelScratch = IntArray(0)
+    private var ovPixelScratch = IntArray(0)
+    private var cachedLineBounds: Map<Int, RectF> = emptyMap()
+
+    private val analysisCacheOccupied = BooleanArray(ANALYSIS_CACHE_CAPACITY)
+    private val analysisCacheKeys = LongArray(ANALYSIS_CACHE_CAPACITY)
+    private val analysisCacheValues = arrayOfNulls<OklabContrastEngine.CompositeAnalysis>(ANALYSIS_CACHE_CAPACITY)
+    private var analysisCacheCount = 0
+
+    private val styleCacheOccupied = BooleanArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheRx0 = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheRy0 = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheRx1 = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheRy1 = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCachePitchColor = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheFlags = IntArray(STYLE_CACHE_CAPACITY)
+    private val styleCacheValues = arrayOfNulls<OklabContrastEngine.PillStyle>(STYLE_CACHE_CAPACITY)
+    private var styleCacheCount = 0
 
     private val cursorBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -299,12 +330,32 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         this.rasterRecolorBitmap = recolorBmp
         this.backgroundBitmap = backgroundBmp
         this.rasterDestRect = if (recolorBmp != null || backgroundBmp != null) cropDestRect?.let { RectF(it) } else null
+        clearFuriStyleCache()
         this.wordRubySegments = words.map { ow ->
             if (ow.word.reading.isNotEmpty() && Kana.hasKanji(ow.word.surface)) {
                 RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
             } else {
                 emptyList()
             }
+        }
+        this.cachedLineBounds = if (chars.isNotEmpty()) {
+            val map = LinkedHashMap<Int, RectF>(4)
+            for (c in chars) {
+                val existing = map[c.line]
+                if (existing != null) existing.union(c.box) else map[c.line] = RectF(c.box)
+            }
+            map
+        } else if (words.isNotEmpty()) {
+            val map = LinkedHashMap<Int, RectF>(4)
+            for (ow in words) {
+                for (b in ow.boxes) {
+                    val existing = map[ow.lineIndex]
+                    if (existing != null) existing.union(b) else map[ow.lineIndex] = RectF(b)
+                }
+            }
+            map
+        } else {
+            emptyMap()
         }
         // Record screen-coordinate bounding boxes of detected words and lines for snap grid logic
         if (words.isNotEmpty()) {
@@ -340,12 +391,172 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         invalidate()
     }
 
+    /**
+     * Replaces [words] in-place (e.g. after asynchronous imported-dictionary enrichment fills in
+     * `word.definitions`) without resetting Joycon cursor state (`activeLineIndex`/`activeWordIndex`),
+     * touching `rasterRecolorBitmap`/`backgroundBitmap`, clearing furigana caches, or triggering an
+     * unnecessary redraw (`onDraw` does not render `word.definitions`).
+     */
+    fun updateWordsInPlace(words: List<OverlayWord>) {
+        this.words = words
+    }
+
     fun clearContent() {
         rasterRecolorBitmap?.let { if (!it.isRecycled) it.recycle() }
         rasterRecolorBitmap = null
         rasterDestRect = null
         backgroundBitmap = null
+        clearFuriStyleCache()
         setContent(emptyList(), emptyList(), null, null, null)
+    }
+
+    /**
+     * Immediately clears only the raster word pitch-recolor layer (leaving words, chars,
+     * backgroundBitmap, underlines, and furigana intact) and invalidates cached furigana
+     * background/pill styles so stale word pitch colours disappear on the next frame.
+     */
+    fun clearRasterRecolor() {
+        val bmp = rasterRecolorBitmap ?: return
+        rasterRecolorBitmap = null
+        if (!bmp.isRecycled) bmp.recycle()
+        clearFuriStyleCache()
+        invalidate()
+    }
+
+    private fun clearFuriStyleCache() {
+        if (analysisCacheCount > 0) {
+            analysisCacheOccupied.fill(false)
+            analysisCacheValues.fill(null)
+            analysisCacheCount = 0
+        }
+        if (styleCacheCount > 0) {
+            styleCacheOccupied.fill(false)
+            styleCacheValues.fill(null)
+            styleCacheCount = 0
+        }
+    }
+
+    private fun packAnalysisKey(x0: Int, y0: Int, x1: Int, y1: Int, includeRecolor: Boolean): Long =
+        (x0.toLong() and 0x7FFFL) or
+            ((y0.toLong() and 0x7FFFL) shl 15) or
+            ((x1.toLong() and 0x7FFFL) shl 30) or
+            ((y1.toLong() and 0x7FFFL) shl 45) or
+            (if (includeRecolor) 1L shl 60 else 0L)
+
+    private fun analysisHash(key: Long): Int {
+        var h = key xor (key ushr 33)
+        h *= -49064778989728563L
+        h = h xor (h ushr 33)
+        return h.toInt() and (ANALYSIS_CACHE_CAPACITY - 1)
+    }
+
+    private fun lookupAnalysisCache(key: Long): OklabContrastEngine.CompositeAnalysis? {
+        if (analysisCacheCount == 0) return null
+        var slot = analysisHash(key)
+        for (probe in 0 until ANALYSIS_CACHE_CAPACITY) {
+            if (!analysisCacheOccupied[slot]) return null
+            if (analysisCacheKeys[slot] == key) return analysisCacheValues[slot]
+            slot = (slot + 1) and (ANALYSIS_CACHE_CAPACITY - 1)
+        }
+        return null
+    }
+
+    private fun storeAnalysisCache(key: Long, value: OklabContrastEngine.CompositeAnalysis) {
+        if (analysisCacheCount >= ANALYSIS_CACHE_MAX_LOAD) {
+            analysisCacheOccupied.fill(false)
+            analysisCacheValues.fill(null)
+            analysisCacheCount = 0
+        }
+        var slot = analysisHash(key)
+        for (probe in 0 until ANALYSIS_CACHE_CAPACITY) {
+            if (!analysisCacheOccupied[slot]) {
+                analysisCacheOccupied[slot] = true
+                analysisCacheKeys[slot] = key
+                analysisCacheValues[slot] = value
+                analysisCacheCount++
+                return
+            }
+            if (analysisCacheKeys[slot] == key) {
+                analysisCacheValues[slot] = value
+                return
+            }
+            slot = (slot + 1) and (ANALYSIS_CACHE_CAPACITY - 1)
+        }
+    }
+
+    private fun styleHash(rx0: Int, ry0: Int, rx1: Int, ry1: Int, pitchColor: Int, flags: Int): Int {
+        var h = (rx0 * 73856093) xor (ry0 * 19349663) xor (rx1 * 83492791) xor (ry1 * 297121507)
+        h = h xor (pitchColor * 31 + flags * 1315423911)
+        h = h xor (h ushr 16)
+        return h and (STYLE_CACHE_CAPACITY - 1)
+    }
+
+    private fun lookupStyleCache(
+        rx0: Int,
+        ry0: Int,
+        rx1: Int,
+        ry1: Int,
+        pitchColor: Int,
+        flags: Int,
+    ): OklabContrastEngine.PillStyle? {
+        if (styleCacheCount == 0) return null
+        var slot = styleHash(rx0, ry0, rx1, ry1, pitchColor, flags)
+        for (probe in 0 until STYLE_CACHE_CAPACITY) {
+            if (!styleCacheOccupied[slot]) return null
+            if (styleCacheRx0[slot] == rx0 &&
+                styleCacheRy0[slot] == ry0 &&
+                styleCacheRx1[slot] == rx1 &&
+                styleCacheRy1[slot] == ry1 &&
+                styleCachePitchColor[slot] == pitchColor &&
+                styleCacheFlags[slot] == flags
+            ) {
+                return styleCacheValues[slot]
+            }
+            slot = (slot + 1) and (STYLE_CACHE_CAPACITY - 1)
+        }
+        return null
+    }
+
+    private fun storeStyleCache(
+        rx0: Int,
+        ry0: Int,
+        rx1: Int,
+        ry1: Int,
+        pitchColor: Int,
+        flags: Int,
+        style: OklabContrastEngine.PillStyle,
+    ) {
+        if (styleCacheCount >= STYLE_CACHE_MAX_LOAD) {
+            styleCacheOccupied.fill(false)
+            styleCacheValues.fill(null)
+            styleCacheCount = 0
+        }
+        var slot = styleHash(rx0, ry0, rx1, ry1, pitchColor, flags)
+        for (probe in 0 until STYLE_CACHE_CAPACITY) {
+            if (!styleCacheOccupied[slot]) {
+                styleCacheOccupied[slot] = true
+                styleCacheRx0[slot] = rx0
+                styleCacheRy0[slot] = ry0
+                styleCacheRx1[slot] = rx1
+                styleCacheRy1[slot] = ry1
+                styleCachePitchColor[slot] = pitchColor
+                styleCacheFlags[slot] = flags
+                styleCacheValues[slot] = style
+                styleCacheCount++
+                return
+            }
+            if (styleCacheRx0[slot] == rx0 &&
+                styleCacheRy0[slot] == ry0 &&
+                styleCacheRx1[slot] == rx1 &&
+                styleCacheRy1[slot] == ry1 &&
+                styleCachePitchColor[slot] == pitchColor &&
+                styleCacheFlags[slot] == flags
+            ) {
+                styleCacheValues[slot] = style
+                return
+            }
+            slot = (slot + 1) and (STYLE_CACHE_CAPACITY - 1)
+        }
     }
 
     private fun resolveRasterDestRect(bmp: Bitmap): RectF {
@@ -355,24 +566,151 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         return rasterFallbackDestRect
     }
 
-    private fun analyzeFuriBackground(region: RectF): OklabContrastEngine.BackgroundStats {
-        val bmp = backgroundBitmap?.takeIf { !it.isRecycled }
-            ?: return OklabContrastEngine.BackgroundStats(0.208f, 0f, true)
-        val dst = resolveRasterDestRect(bmp)
-        val mapped = mapViewRectToBitmapRect(
-            viewLeft = region.left,
-            viewTop = region.top,
-            viewRight = region.right,
-            viewBottom = region.bottom,
-            destLeft = dst.left,
-            destTop = dst.top,
-            destRight = dst.right,
-            destBottom = dst.bottom,
-            bmpWidth = bmp.width,
-            bmpHeight = bmp.height,
-        ) ?: return OklabContrastEngine.BackgroundStats(0.208f, 0f, true)
-        bgSampleRect.set(mapped[0].toFloat(), mapped[1].toFloat(), mapped[2].toFloat(), mapped[3].toFloat())
-        return OklabContrastEngine.analyzeBackground(bmp, bgSampleRect)
+    private fun analyzeFuriBackground(region: RectF): OklabContrastEngine.CompositeAnalysis {
+        val bgBmp = backgroundBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        val ovBmp = if (settings.experimentalRasterPitchRecolor) {
+            rasterRecolorBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        } else {
+            null
+        }
+        if (bgBmp == null && ovBmp == null) return DEFAULT_COMPOSITE_ANALYSIS
+
+        val refBmp = bgBmp ?: ovBmp!!
+        val dst = resolveRasterDestRect(refBmp)
+        if (!mapViewRectToBitmapRect(
+                viewLeft = region.left,
+                viewTop = region.top,
+                viewRight = region.right,
+                viewBottom = region.bottom,
+                destLeft = dst.left,
+                destTop = dst.top,
+                destRight = dst.right,
+                destBottom = dst.bottom,
+                bmpWidth = refBmp.width,
+                bmpHeight = refBmp.height,
+                out = mappedSampleBounds,
+            )
+        ) {
+            return DEFAULT_COMPOSITE_ANALYSIS
+        }
+
+        val x0 = mappedSampleBounds[0]
+        val y0 = mappedSampleBounds[1]
+        val x1 = mappedSampleBounds[2]
+        val y1 = mappedSampleBounds[3]
+        val w = x1 - x0
+        val h = y1 - y0
+        val count = w * h
+        if (count <= 0) return DEFAULT_COMPOSITE_ANALYSIS
+
+        val includeRecolor = ovBmp != null
+        val canCache = x1 <= 0x7FFF && y1 <= 0x7FFF
+        val cacheKey = if (canCache) packAnalysisKey(x0, y0, x1, y1, includeRecolor) else 0L
+        if (canCache) {
+            lookupAnalysisCache(cacheKey)?.let { return it }
+        }
+
+        val result = if (bgBmp != null) {
+            if (bgPixelScratch.size < count) bgPixelScratch = IntArray(count)
+            bgBmp.getPixels(bgPixelScratch, 0, w, x0, y0, w, h)
+
+            if (ovBmp != null) {
+                if (ovBmp.width == bgBmp.width && ovBmp.height == bgBmp.height) {
+                    if (ovPixelScratch.size < count) ovPixelScratch = IntArray(count)
+                    ovBmp.getPixels(ovPixelScratch, 0, w, x0, y0, w, h)
+                    OklabContrastEngine.analyzeCompositedPixels(bgPixelScratch, ovPixelScratch, 0, count)
+                } else {
+                    val ovDst = resolveRasterDestRect(ovBmp)
+                    if (mapViewRectToBitmapRect(
+                            viewLeft = region.left,
+                            viewTop = region.top,
+                            viewRight = region.right,
+                            viewBottom = region.bottom,
+                            destLeft = ovDst.left,
+                            destTop = ovDst.top,
+                            destRight = ovDst.right,
+                            destBottom = ovDst.bottom,
+                            bmpWidth = ovBmp.width,
+                            bmpHeight = ovBmp.height,
+                            out = ovSampleBounds,
+                        )
+                    ) {
+                        val ox0 = ovSampleBounds[0]
+                        val oy0 = ovSampleBounds[1]
+                        val ow = ovSampleBounds[2] - ox0
+                        val oh = ovSampleBounds[3] - oy0
+                        val oCount = ow * oh
+                        if (oCount > 0) {
+                            if (ovPixelScratch.size < oCount) ovPixelScratch = IntArray(oCount)
+                            ovBmp.getPixels(ovPixelScratch, 0, ow, ox0, oy0, ow, oh)
+                            OklabContrastEngine.analyzeCompositedRegions(
+                                bgPixels = bgPixelScratch,
+                                bgW = w,
+                                bgH = h,
+                                overlayPixels = ovPixelScratch,
+                                ovW = ow,
+                                ovH = oh,
+                            )
+                        } else {
+                            OklabContrastEngine.analyzeCompositedPixels(bgPixelScratch, null, 0, count)
+                        }
+                    } else {
+                        OklabContrastEngine.analyzeCompositedPixels(bgPixelScratch, null, 0, count)
+                    }
+                }
+            } else {
+                OklabContrastEngine.analyzeCompositedPixels(bgPixelScratch, null, 0, count)
+            }
+        } else {
+            if (ovPixelScratch.size < count) ovPixelScratch = IntArray(count)
+            ovBmp!!.getPixels(ovPixelScratch, 0, w, x0, y0, w, h)
+            if (bgPixelScratch.size < count) bgPixelScratch = IntArray(count)
+            bgPixelScratch.fill(OklabContrastEngine.DEFAULT_DARK_PILL_BG, 0, count)
+            OklabContrastEngine.analyzeCompositedPixels(bgPixelScratch, ovPixelScratch, 0, count)
+        }
+
+        if (canCache) {
+            storeAnalysisCache(cacheKey, result)
+        }
+        return result
+    }
+
+    private fun resolvePillStyle(
+        region: RectF,
+        seg: RubySegment,
+        forceComplex: Boolean,
+    ): OklabContrastEngine.PillStyle {
+        val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
+        val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
+        val includeRecolor = settings.experimentalRasterPitchRecolor && hasRasterRecolor
+        val flags = (pPattern.ordinal shl 2) or
+            (if (includeRecolor) 2 else 0) or
+            (if (forceComplex) 1 else 0)
+
+        val rx0 = region.left.roundToInt()
+        val ry0 = region.top.roundToInt()
+        val rx1 = region.right.roundToInt()
+        val ry1 = region.bottom.roundToInt()
+
+        lookupStyleCache(rx0, ry0, rx1, ry1, pColor, flags)?.let { return it }
+
+        val analysis = analyzeFuriBackground(region)
+        val effectiveStats = if (forceComplex || analysis.hasOverlayPixels) {
+            analysis.stats.copy(
+                sigma = max(analysis.stats.sigma, OklabContrastEngine.COMPLEXITY_SIGMA_THRESHOLD),
+            )
+        } else {
+            analysis.stats
+        }
+        val style = OklabContrastEngine.computePillStyle(
+            stats = effectiveStats,
+            pitchColor = pColor,
+            pitchPattern = pPattern,
+            dark = true,
+            density = context.resources.displayMetrics.density,
+        )
+        storeStyleCache(rx0, ry0, rx1, ry1, pColor, flags, style)
+        return style
     }
 
     // ---------------------------------------------------------------------------------------------- drawing
@@ -469,10 +807,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         // Pass 2: Precision kanji-aligned furigana on top of chrome/underlines with anti-collision & pitch accent
         if (furiMode != FuriganaMode.OFF) {
             drawnRubyCount = 0
-            val lineBounds = chars.groupBy { it.line }.mapValues { (_, cl) ->
-                RectF(cl.minOf { it.box.left }, cl.minOf { it.box.top }, cl.maxOf { it.box.right }, cl.maxOf { it.box.bottom })
-            }
+            val lineBounds = cachedLineBounds
             val isMultiLine = lineBounds.size > 1
+            val adjacentSlop = context.dp(4f)
             for (idx in words.indices) {
                 val ow = words[idx]
                 if (!ow.word.isLookupable || ow.boxes.isEmpty()) continue
@@ -484,20 +821,36 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 }
                 if (segs.isNotEmpty()) {
                     val lineIdx = ow.lineIndex
-                    val lineAbove = if (isMultiLine) {
-                        lineBounds.filter { (li, b) -> li != lineIdx && b.bottom <= ow.boxes.first().top + context.dp(4f) }
-                            .values.maxByOrNull { it.bottom }
-                    } else null
-                    val lineRight = if (isMultiLine && ow.vertical) {
-                        lineBounds.filter { (li, b) -> li != lineIdx && b.left >= ow.boxes.first().right - context.dp(4f) }
-                            .values.minByOrNull { it.left }
-                    } else null
+                    val firstBox = ow.boxes.first()
+                    var lineAboveBottom = Float.NEGATIVE_INFINITY
+                    var hasLineAbove = false
+                    var lineRightLeft = Float.POSITIVE_INFINITY
+                    var hasLineRight = false
+                    if (isMultiLine) {
+                        if (!ow.vertical) {
+                            val topLimit = firstBox.top + adjacentSlop
+                            for ((li, b) in lineBounds) {
+                                if (li != lineIdx && b.bottom <= topLimit && (!hasLineAbove || b.bottom > lineAboveBottom)) {
+                                    hasLineAbove = true
+                                    lineAboveBottom = b.bottom
+                                }
+                            }
+                        } else {
+                            val rightLimit = firstBox.right - adjacentSlop
+                            for ((li, b) in lineBounds) {
+                                if (li != lineIdx && b.left >= rightLimit && (!hasLineRight || b.left < lineRightLeft)) {
+                                    hasLineRight = true
+                                    lineRightLeft = b.left
+                                }
+                            }
+                        }
+                    }
 
                     val constraint = SpacingConstraint(
-                        hasLineAbove = lineAbove != null,
-                        lineAboveBottom = lineAbove?.bottom ?: Float.NEGATIVE_INFINITY,
-                        hasLineRight = lineRight != null,
-                        lineRightLeft = lineRight?.left ?: Float.POSITIVE_INFINITY,
+                        hasLineAbove = hasLineAbove,
+                        lineAboveBottom = lineAboveBottom,
+                        hasLineRight = hasLineRight,
+                        lineRightLeft = lineRightLeft,
                         isActiveLine = (!isMultiLine || lineIdx == activeLineIndex || !settings.activeLineFuriganaFocus),
                         isDense = isMultiLine,
                     )
@@ -604,14 +957,59 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         // User-controlled character font size calculation (typically 33% to 50%)
         val charHeight = max(target.height(), context.dp(12f))
-        val targetTextSize = (charHeight * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
-        furiTextPaint.textSize = targetTextSize
-
-        val tw = furiTextPaint.measureText(reading)
-        val fm = furiTextPaint.fontMetrics
-        val th = fm.descent - fm.ascent
+        val baseTextSize = (charHeight * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
         val padH = context.dp(2.5f)
         val padV = context.dp(0.8f)
+        val minMargin = context.dp(1.2f)
+        val topEdgePad = context.dp(1f)
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
+        val effectiveTargetTop = target.top - extraGlowGap
+
+        furiTextPaint.textSize = baseTextSize
+        furiTextPaint.getFontMetrics(furiFontMetrics)
+        val basePillH = (furiFontMetrics.descent - furiFontMetrics.ascent) + padV * 2f
+
+        // Modestly compact only if the readable floor fits cleanly inside the gap without touching
+        // the line above; otherwise keep full size & full pillH so active-line furigana has a full
+        // solid backing cleanly masking the overlapped edge of the inactive line above.
+        val minReadableTextSize = context.dp(6.5f)
+        val resolvedTextSize = if (constraint.hasLineAbove) {
+            val avail = (effectiveTargetTop - minMargin) - (constraint.lineAboveBottom + minMargin)
+            RubyAligner.resolveCompactTextSize(
+                baseTextSize = baseTextSize,
+                basePillThickness = basePillH,
+                padTotal = padV * 2f,
+                availableSpace = avail,
+                minReadableTextSize = minReadableTextSize,
+                compactRatio = 0.72f,
+                keepCompactedIfStillOverflowing = false,
+            ) { size ->
+                furiTextPaint.textSize = size
+                furiTextPaint.getFontMetrics(furiFontMetrics)
+                (furiFontMetrics.descent - furiFontMetrics.ascent) + padV * 2f
+            }
+        } else {
+            // Top canvas edge guard: compact slightly if it fits above target without clipping y < 0.
+            val availTop = (effectiveTargetTop - minMargin) - topEdgePad
+            RubyAligner.resolveCompactTextSize(
+                baseTextSize = baseTextSize,
+                basePillThickness = basePillH,
+                padTotal = padV * 2f,
+                availableSpace = availTop,
+                minReadableTextSize = minReadableTextSize,
+                compactRatio = 0.72f,
+                keepCompactedIfStillOverflowing = true,
+            ) { size ->
+                furiTextPaint.textSize = size
+                furiTextPaint.getFontMetrics(furiFontMetrics)
+                (furiFontMetrics.descent - furiFontMetrics.ascent) + padV * 2f
+            }
+        }
+
+        furiTextPaint.textSize = resolvedTextSize
+        furiTextPaint.getFontMetrics(furiFontMetrics)
+        val tw = furiTextPaint.measureText(reading)
+        val th = furiFontMetrics.descent - furiFontMetrics.ascent
         val pillW = tw + padH * 2f
         val pillH = th + padV * 2f
 
@@ -624,9 +1022,13 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val minLeft = margin
         val maxLeft = (width - margin - pillW).coerceAtLeast(minLeft)
 
-        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
-        val effectiveTargetTop = target.top - extraGlowGap
-        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(effectiveTargetTop, pillH, constraint, context.dp(1.2f))
+        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(
+            targetTop = effectiveTargetTop,
+            pillH = pillH,
+            constraint = constraint,
+            minMargin = minMargin,
+            minTop = topEdgePad,
+        )
 
         var left = (target.centerX() - pillW / 2f).coerceIn(minLeft, maxLeft)
         val minGap = context.dp(2f)
@@ -652,16 +1054,14 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val right = left + pillW
         furiRect.set(left, top, right, bottom)
 
-        // Adaptive high-contrast styling via OklabContrastEngine
-        val bgStats = analyzeFuriBackground(furiRect)
-        val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
-        val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
-        val pillStyle = OklabContrastEngine.computePillStyle(
-            stats = bgStats,
-            pitchColor = pColor,
-            pitchPattern = pPattern,
-            dark = true,
-            density = context.resources.displayMetrics.density,
+        // Adaptive high-contrast styling via OklabContrastEngine (compositing pitch recolor layer
+        // and elevating complexity whenever the pill overlaps an adjacent line or target strokes).
+        val overlapsAdjacentLine = constraint.hasLineAbove && top < constraint.lineAboveBottom + minMargin
+        val overlapsTarget = bottom > target.top
+        val pillStyle = resolvePillStyle(
+            region = furiRect,
+            seg = seg,
+            forceComplex = overlapsAdjacentLine || overlapsTarget,
         )
 
         furiBgPaint.color = pillStyle.bgColor
@@ -678,7 +1078,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         if (pillStyle.borderColor != 0) {
             canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiStrokePaint)
         }
-        canvas.drawText(reading, (left + right) / 2f, bottom - padV - fm.descent, furiTextPaint)
+        canvas.drawText(reading, (left + right) / 2f, bottom - padV - furiFontMetrics.descent, furiTextPaint)
         furiTextPaint.clearShadowLayer()
         recordDrawnRuby(left, top, right, bottom)
     }
@@ -695,18 +1095,73 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         // User-controlled character font size calculation (typically 33% to 50%)
         val charWidth = max(target.width(), context.dp(12f))
-        val targetTextSize = (charWidth * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
-        furiTextPaint.textSize = targetTextSize
-
-        val fm = furiTextPaint.fontMetrics
-        val charStep = furiTextPaint.textSize * 1.08f
-        var maxCharW = 0f
-        for (i in reading.indices) {
-            val w = furiTextPaint.measureText(reading, i, i + 1)
-            if (w > maxCharW) maxCharW = w
-        }
+        val baseTextSize = (charWidth * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
         val padH = context.dp(1.8f)
         val padV = context.dp(1.8f)
+        val minMargin = context.dp(1.2f)
+        val rightEdgePad = context.dp(1f)
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
+        val effectiveTargetRight = target.right + extraGlowGap
+
+        furiTextPaint.textSize = baseTextSize
+        var baseMaxCharW = 0f
+        for (i in reading.indices) {
+            val cw = furiTextPaint.measureText(reading, i, i + 1)
+            if (cw > baseMaxCharW) baseMaxCharW = cw
+        }
+        val basePillW = baseMaxCharW + padH * 2f
+
+        val minReadableTextSize = context.dp(6.5f)
+        val resolvedTextSize = if (constraint.hasLineRight) {
+            val avail = (constraint.lineRightLeft - minMargin) - (effectiveTargetRight + minMargin)
+            RubyAligner.resolveCompactTextSize(
+                baseTextSize = baseTextSize,
+                basePillThickness = basePillW,
+                padTotal = padH * 2f,
+                availableSpace = avail,
+                minReadableTextSize = minReadableTextSize,
+                compactRatio = 0.72f,
+                keepCompactedIfStillOverflowing = false,
+            ) { size ->
+                furiTextPaint.textSize = size
+                var maxW = 0f
+                for (i in reading.indices) {
+                    val cw = furiTextPaint.measureText(reading, i, i + 1)
+                    if (cw > maxW) maxW = cw
+                }
+                maxW + padH * 2f
+            }
+        } else if (width > 0) {
+            val availRight = (width - rightEdgePad) - (effectiveTargetRight + minMargin)
+            RubyAligner.resolveCompactTextSize(
+                baseTextSize = baseTextSize,
+                basePillThickness = basePillW,
+                padTotal = padH * 2f,
+                availableSpace = availRight,
+                minReadableTextSize = minReadableTextSize,
+                compactRatio = 0.72f,
+                keepCompactedIfStillOverflowing = true,
+            ) { size ->
+                furiTextPaint.textSize = size
+                var maxW = 0f
+                for (i in reading.indices) {
+                    val cw = furiTextPaint.measureText(reading, i, i + 1)
+                    if (cw > maxW) maxW = cw
+                }
+                maxW + padH * 2f
+            }
+        } else {
+            baseTextSize
+        }
+
+        furiTextPaint.textSize = resolvedTextSize
+        furiTextPaint.getFontMetrics(furiFontMetrics)
+        val charStep = resolvedTextSize * 1.08f
+        var maxCharW = 0f
+        for (i in reading.indices) {
+            val cw = furiTextPaint.measureText(reading, i, i + 1)
+            if (cw > maxCharW) maxCharW = cw
+        }
         val pillW = maxCharW + padH * 2f
         val pillH = charStep * reading.length + padV * 2f
 
@@ -716,9 +1171,14 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
 
         val margin = borderInset.toFloat() + context.dp(1.5f)
-        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
-        val effectiveTargetRight = target.right + extraGlowGap
-        val (left, right) = RubyAligner.clampVerticalRubyLeft(effectiveTargetRight, pillW, constraint, context.dp(1.2f))
+        val maxCanvasRight = if (width > 0) width - rightEdgePad else Float.POSITIVE_INFINITY
+        val (left, right) = RubyAligner.clampVerticalRubyLeft(
+            targetRight = effectiveTargetRight,
+            pillW = pillW,
+            constraint = constraint,
+            minMargin = minMargin,
+            maxRight = maxCanvasRight,
+        )
 
         val minTop = margin
         val maxTop = (height - margin - pillH).coerceAtLeast(minTop)
@@ -746,16 +1206,14 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val bottom = top + pillH
         furiRect.set(left, top, right, bottom)
 
-        // Adaptive high-contrast styling via OklabContrastEngine
-        val bgStats = analyzeFuriBackground(furiRect)
-        val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
-        val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
-        val pillStyle = OklabContrastEngine.computePillStyle(
-            stats = bgStats,
-            pitchColor = pColor,
-            pitchPattern = pPattern,
-            dark = true,
-            density = context.resources.displayMetrics.density,
+        // Adaptive high-contrast styling via OklabContrastEngine (compositing pitch recolor layer
+        // and elevating complexity whenever the pill overlaps an adjacent column or target strokes).
+        val overlapsAdjacentColumn = constraint.hasLineRight && right > constraint.lineRightLeft - minMargin
+        val overlapsTarget = left < target.right
+        val pillStyle = resolvePillStyle(
+            region = furiRect,
+            seg = seg,
+            forceComplex = overlapsAdjacentColumn || overlapsTarget,
         )
 
         furiBgPaint.color = pillStyle.bgColor
@@ -774,7 +1232,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
 
         val cx = (left + right) / 2f
-        val midOffset = (fm.ascent + fm.descent) / 2f
+        val midOffset = (furiFontMetrics.ascent + furiFontMetrics.descent) / 2f
         for (i in reading.indices) {
             val ch = reading[i]
             val cellCy = top + padV + charStep * (i + 0.5f)
@@ -1043,6 +1501,16 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
     }
 
     companion object {
+        private const val ANALYSIS_CACHE_CAPACITY = 128
+        private const val ANALYSIS_CACHE_MAX_LOAD = 96
+        private const val STYLE_CACHE_CAPACITY = 256
+        private const val STYLE_CACHE_MAX_LOAD = 192
+
+        private val DEFAULT_COMPOSITE_ANALYSIS = OklabContrastEngine.CompositeAnalysis(
+            stats = OklabContrastEngine.BackgroundStats(0.208f, 0f, true),
+            hasOverlayPixels = false,
+        )
+
         var onDragStateChangedListener: ((Boolean) -> Unit)? = null
 
         /** Converts an OCR box (crop pixel coords) to local view coords given the crop's exact float screen origin. */
@@ -1174,6 +1642,40 @@ internal fun mapCropPixelToScreen(
 }
 
 /**
+ * Allocation-free variant of [mapViewRectToBitmapRect] that writes `[x0, y0, x1, y1]` into [out]
+ * and returns `true` when the clamped intersection is non-empty.
+ */
+internal fun mapViewRectToBitmapRect(
+    viewLeft: Float,
+    viewTop: Float,
+    viewRight: Float,
+    viewBottom: Float,
+    destLeft: Float,
+    destTop: Float,
+    destRight: Float,
+    destBottom: Float,
+    bmpWidth: Int,
+    bmpHeight: Int,
+    out: IntArray,
+): Boolean {
+    val destW = destRight - destLeft
+    val destH = destBottom - destTop
+    if (bmpWidth <= 0 || bmpHeight <= 0 || destW <= 0f || destH <= 0f) return false
+    val scaleX = bmpWidth / destW
+    val scaleY = bmpHeight / destH
+    val x0 = floor(((viewLeft - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
+    val y0 = floor(((viewTop - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
+    val x1 = ceil(((viewRight - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
+    val y1 = ceil(((viewBottom - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
+    if (x1 <= x0 || y1 <= y0) return false
+    out[0] = x0
+    out[1] = y0
+    out[2] = x1
+    out[3] = y1
+    return true
+}
+
+/**
  * Maps a view-local rectangle (e.g. furigana pill `furiRect`) into clamped pixel coordinates
  * `[x0, y0, x1, y1]` inside a crop bitmap whose view-local destination rectangle is
  * `(destLeft, destTop, destRight, destBottom)`. Returns `null` if the bitmap/destination rect is
@@ -1191,15 +1693,12 @@ internal fun mapViewRectToBitmapRect(
     bmpWidth: Int,
     bmpHeight: Int,
 ): IntArray? {
-    val destW = destRight - destLeft
-    val destH = destBottom - destTop
-    if (bmpWidth <= 0 || bmpHeight <= 0 || destW <= 0f || destH <= 0f) return null
-    val scaleX = bmpWidth / destW
-    val scaleY = bmpHeight / destH
-    val x0 = floor(((viewLeft - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
-    val y0 = floor(((viewTop - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
-    val x1 = ceil(((viewRight - destLeft) * scaleX).toDouble()).toInt().coerceIn(0, bmpWidth)
-    val y1 = ceil(((viewBottom - destTop) * scaleY).toDouble()).toInt().coerceIn(0, bmpHeight)
-    if (x1 <= x0 || y1 <= y0) return null
-    return intArrayOf(x0, y0, x1, y1)
+    val out = IntArray(4)
+    return if (mapViewRectToBitmapRect(
+            viewLeft, viewTop, viewRight, viewBottom,
+            destLeft, destTop, destRight, destBottom,
+            bmpWidth, bmpHeight,
+            out,
+        )
+    ) out else null
 }

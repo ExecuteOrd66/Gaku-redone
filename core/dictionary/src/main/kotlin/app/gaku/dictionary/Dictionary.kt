@@ -50,6 +50,7 @@ data class ReverseSearchResult(
 class Dictionary private constructor(
     private val opener: () -> Long,
     deinflectorProvider: () -> Deinflector,
+    private val pitchLookupOverride: ((handle: Long, key: String, reading: String, hira: String) -> List<Int>)? = null,
 ) : Closeable {
 
     constructor(context: Context) : this(
@@ -77,6 +78,9 @@ class Dictionary private constructor(
         fun put(key: K, value: V) {
             map[key] = value
         }
+
+        @Synchronized
+        fun size(): Int = map.size
 
         @Synchronized
         fun clear() {
@@ -110,6 +114,9 @@ class Dictionary private constructor(
     private val entryCache = SimpleLru<Int, DecodedEntry>(2_000)
     private val posCache = SimpleLru<Int, String>(5_000)
     private val kanjiCache = SimpleLru<String, Any>(4_000) // KanjiInfo or NO_KANJI
+    private val pitchCache = SimpleLru<String, List<Int>>(8_000) // caches both hits and emptyList() misses
+
+    internal fun pitchCacheSizeForTest(): Int = pitchCache.size()
 
     fun ensureReady() {
         ensureHandle()
@@ -123,13 +130,14 @@ class Dictionary private constructor(
             closed = true
             val h = handle
             handle = 0L
-            if (h != 0L && GakuNative.isLoaded) {
+            if (h != 0L && pitchLookupOverride == null && GakuNative.isLoaded) {
                 GakuNative.nativeGDictClose(h)
             }
             termCache.clear()
             entryCache.clear()
             posCache.clear()
             kanjiCache.clear()
+            pitchCache.clear()
         }
     }
 
@@ -292,16 +300,21 @@ class Dictionary private constructor(
         val h = ensureHandle()
         if (h == 0L || expression.isEmpty()) return emptyList()
         val rd = reading.ifEmpty { expression }
+        val cacheKey = "$expression\u0000$rd"
+        pitchCache.get(cacheKey)?.let { return it }
         val hira = Kana.toHiragana(rd)
         val direct = lookupPitchForKey(h, expression, rd, hira)
-        if (direct.isNotEmpty()) return direct
-        if (hira.isNotEmpty() && hira != expression) {
-            return lookupPitchForKey(h, hira, rd, hira)
+        val result = when {
+            direct.isNotEmpty() -> direct
+            hira.isNotEmpty() && hira != expression -> lookupPitchForKey(h, hira, rd, hira)
+            else -> emptyList()
         }
-        return emptyList()
+        pitchCache.put(cacheKey, result)
+        return result
     }
 
     private fun lookupPitchForKey(h: Long, key: String, reading: String, hira: String): List<Int> {
+        pitchLookupOverride?.let { return it(h, key, reading, hira) }
         val ids = GakuNative.nativeGDictLookupExact(h, key)
         if (ids.isEmpty()) return emptyList()
         val metas = LongArray(ids.size)
@@ -633,6 +646,16 @@ class Dictionary private constructor(
                     if (!GakuNative.isLoaded) 0L else GakuNative.nativeGDictOpenPath(gdictFile.absolutePath)
                 },
                 deinflectorProvider = { deinflector },
+            )
+
+        /** Pure-JVM test factory with an injectable pitch lookup backend (no native library required). */
+        internal fun forPitchCacheTest(
+            lookup: (key: String, reading: String, hira: String) -> List<Int>,
+        ): Dictionary =
+            Dictionary(
+                opener = { 1L },
+                deinflectorProvider = { Deinflector(java.io.BufferedReader(java.io.StringReader(""))) },
+                pitchLookupOverride = { _, key, reading, hira -> lookup(key, reading, hira) },
             )
 
         internal fun metaFreqRank(meta: Long): Int = (meta and 0xFFFFL).toInt()

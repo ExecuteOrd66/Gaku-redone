@@ -1,8 +1,11 @@
 package app.gaku.overlay
 
 import app.gaku.cards.Hatsuon
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -938,4 +941,105 @@ class RasterPitchRecolorEngineTest {
         assertTrue(scratch.lum.size >= needed)
         assertTrue(scratch.mask.size >= needed)
     }
+
+    @Test
+    fun tightUnionRegion_producesBitExactParityWithFullFrameRecolor() {
+        val bw = 240
+        val bh = 160
+        // Large capture window with noisy background outside the text strip
+        val rng = Random(1337)
+        val fullSrc = IntArray(bw * bh) {
+            val v = rng.nextInt(40, 220)
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+
+        // Line 0: two adjacent dark-on-light boxes in [60..118, 40..68] (with overlapping padding zones + stroke tip)
+        for (y in 34..74) {
+            for (x in 54..124) fullSrc[y * bw + x] = 0xFFF6F6F6.toInt()
+        }
+        // Box 0 [60..86, 40..68] with stroke extending 2px left into padding
+        for (y in 48..58) for (x in 58..82) fullSrc[y * bw + x] = 0xFF141414.toInt()
+        // Box 1 [90..116, 40..68] with stroke extending 2px right into padding
+        for (y in 46..60) for (x in 94..118) fullSrc[y * bw + x] = 0xFF141414.toInt()
+
+        // Line 1: 3-layer white-glow line on dark hatching in [64..132, 82..114]
+        for (y in 76..120) {
+            for (x in 58..138) fullSrc[y * bw + x] = 0xFF202020.toInt()
+        }
+        for (bx in listOf(64, 100)) {
+            for (y in 86..109) for (x in (bx + 3)..(bx + 26)) fullSrc[y * bw + x] = 0xFFF8F8F8.toInt()
+            for (i in 10..23) for (t in 14..17) {
+                fullSrc[(82 + t) * bw + (bx + i)] = 0xFF121212.toInt()
+                fullSrc[(82 + i) * bw + (bx + t)] = 0xFF121212.toInt()
+            }
+        }
+
+        val line0Boxes = listOf(
+            RasterPitchRecolorEngine.PendingBox(intArrayOf(60, 40, 86, 68), pitchRed, pitchRedLight, null, vertical = false),
+            RasterPitchRecolorEngine.PendingBox(intArrayOf(90, 40, 116, 68), pitchBlue, pitchBlueLight, null, vertical = false),
+        )
+        val line1Boxes = listOf(
+            RasterPitchRecolorEngine.PendingBox(intArrayOf(64, 82, 94, 114), pitchGreen, pitchGreenLight, null, vertical = false),
+            RasterPitchRecolorEngine.PendingBox(intArrayOf(100, 82, 130, 114), pitchOrange, pitchOrangeLight, null, vertical = false),
+        )
+        val raw0 = line0Boxes.map { it.bounds }
+        val raw1 = line1Boxes.map { it.bounds }
+        val prepared = listOf(
+            RasterPitchRecolorEngine.PreparedLineGroup(
+                line0Boxes, raw0, RasterPitchRecolorEngine.computeSafePaddedBoxes(raw0, bw, bh, vertical = false),
+            ),
+            RasterPitchRecolorEngine.PreparedLineGroup(
+                line1Boxes, raw1, RasterPitchRecolorEngine.computeSafePaddedBoxes(raw1, bw, bh, vertical = false),
+            ),
+        )
+
+        assertNull(RasterPitchRecolorEngine.computeTightUnionBounds(emptyList(), bw, bh))
+        val union = RasterPitchRecolorEngine.computeTightUnionBounds(prepared, bw, bh)
+        assertNotNull(union)
+        val uX0 = union!![0]; val uY0 = union[1]; val uX1 = union[2]; val uY1 = union[3]
+        val uW = uX1 - uX0; val uH = uY1 - uY0
+        assertTrue("Tight union (${uW}x${uH}) must be much smaller than full frame (${bw}x${bh})", uW * uH * 3 < bw * bh)
+
+        // 1. Reference full-frame recolor (origin 0,0, stride bw)
+        val fullOut = IntArray(bw * bh)
+        val drawnFull = RasterPitchRecolorEngine.recolorPreparedLineGroups(
+            srcSub = fullSrc,
+            outSub = fullOut,
+            uX0 = 0,
+            uY0 = 0,
+            uW = bw,
+            uH = bh,
+            preparedGroups = prepared,
+            scratch = RasterPitchRecolorEngine.ScratchBuffer(),
+            saliencyLookup = { null },
+        )
+        assertTrue("Full-frame path must recolor pixels", drawnFull)
+        assertTrue(fullOut.any { it != 0 })
+
+        // 2. Optimized tight-union sub-region recolor + blit back into (bw x bh)
+        val subSrc = IntArray(uW * uH)
+        for (y in 0 until uH) {
+            System.arraycopy(fullSrc, (uY0 + y) * bw + uX0, subSrc, y * uW, uW)
+        }
+        val subOut = IntArray(uW * uH)
+        val drawnSub = RasterPitchRecolorEngine.recolorPreparedLineGroups(
+            srcSub = subSrc,
+            outSub = subOut,
+            uX0 = uX0,
+            uY0 = uY0,
+            uW = uW,
+            uH = uH,
+            preparedGroups = prepared,
+            scratch = RasterPitchRecolorEngine.ScratchBuffer(),
+            saliencyLookup = { null },
+        )
+        assertTrue("Tight-union path must recolor pixels", drawnSub)
+
+        val unionBlittedOut = IntArray(bw * bh)
+        for (y in 0 until uH) {
+            System.arraycopy(subOut, y * uW, unionBlittedOut, (uY0 + y) * bw + uX0, uW)
+        }
+        assertArrayEquals("Tight-union overlay output must be 100% bit-exact with full-frame output", fullOut, unionBlittedOut)
+    }
 }
+

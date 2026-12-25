@@ -1,5 +1,7 @@
 package app.gaku.overlay
 
+import app.gaku.capture.ReaderController
+import app.gaku.model.ParsedWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -301,6 +303,8 @@ class JoyconBubbleTest {
         var lastExitSettleHaptic = false
         val dragPositions = mutableListOf<Pair<Int, Int>>()
         var lastFling: JoyconVec2? = null
+        val interactionEvents = mutableListOf<Boolean>()
+        val eventTimeline = mutableListOf<String>()
 
         override fun scheduleHold(delayMs: Long) { holdScheduledDelay = delayMs }
         override fun cancelHold() { holdScheduledDelay = null; holdCancelledCount++ }
@@ -314,7 +318,10 @@ class JoyconBubbleTest {
         override fun onPuckUpdated(x: Float, y: Float) { lastPuck = JoyconVec2(x, y) }
         override fun onSpringPuckToCenter() { springToCenterCount++ }
         override fun onStep(step: JoyconStep) { steps.add(step) }
-        override fun onLookupFocusedWord() { lookupCount++ }
+        override fun onLookupFocusedWord() {
+            lookupCount++
+            eventTimeline.add("lookup")
+        }
         override fun onMoveModeEntered(withHaptic: Boolean) {
             moveModeEnterCount++
             lastEnterHaptic = withHaptic
@@ -328,6 +335,10 @@ class JoyconBubbleTest {
         override fun onStartFling(vxPxPerSec: Float, vyPxPerSec: Float) {
             flingRunning = true
             lastFling = JoyconVec2(vxPxPerSec, vyPxPerSec)
+        }
+        override fun onInteractionChanged(active: Boolean) {
+            interactionEvents.add(active)
+            eventTimeline.add("interacting:$active")
         }
     }
 
@@ -488,5 +499,154 @@ class JoyconBubbleTest {
         assertFalse(sm.isMoveMode)
         assertNull(host.lastFling)
         assertEquals(0, host.lookupCount)
+        assertEquals(listOf(true, false, true, false), host.interactionEvents)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // 7. Interaction lifecycle (down / steer / hold-to-move / fling / reset), double-click & Scrim
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun gestureMachine_interactionLifecycleDeduplicatesAcrossHoldDragFlingAndSettle() {
+        val host = RecordingHost()
+        val sm = createMachine(host)
+        assertFalse(sm.isInteracting)
+
+        // Down -> hold into Move Mode -> drag -> fast release into fling -> fling settles
+        sm.onDown(100f, 200f, paramX = 100, paramY = 200, timeMs = 0L, pinLocked = false)
+        assertTrue(sm.isInteracting)
+        assertEquals(listOf(true), host.interactionEvents)
+
+        sm.onHoldTimeout(currentParamX = 100, currentParamY = 200, timeMs = 450L, pinLocked = false)
+        assertTrue(sm.isInteracting)
+        assertEquals("Hold timeout must not emit duplicate true", listOf(true), host.interactionEvents)
+
+        sm.onMove(130f, 200f, timeMs = 466L, bounds = testBounds, isVerticalText = false)
+        sm.onMove(170f, 200f, timeMs = 482L, bounds = testBounds, isVerticalText = false)
+        sm.onUp(170f, 200f, timeMs = 486L)
+
+        assertTrue("Must remain interacting while momentum fling is still running", sm.isInteracting)
+        assertEquals("Must not emit false before fling settles", listOf(true), host.interactionEvents)
+
+        sm.onFlingSettled()
+        assertFalse(sm.isInteracting)
+        assertEquals(listOf(true, false), host.interactionEvents)
+
+        // Calling onFlingSettled again is a no-op (no duplicate false)
+        sm.onFlingSettled()
+        assertEquals(listOf(true, false), host.interactionEvents)
+    }
+
+    @Test
+    fun gestureMachine_externalMoveModeAndResetAllDeduplicateInteractionTransitions() {
+        val host = RecordingHost()
+        val sm = createMachine(host)
+
+        sm.enterMoveModeExternally()
+        sm.enterMoveModeExternally()
+        assertTrue(sm.isInteracting)
+        assertEquals(listOf(true), host.interactionEvents)
+
+        // Subsequent down while already in external move mode does not duplicate true
+        sm.onDown(100f, 200f, paramX = 100, paramY = 200, timeMs = 10L, pinLocked = true)
+        assertEquals(listOf(true), host.interactionEvents)
+
+        // Temporary hide / resetAll releases interaction cleanly once
+        sm.resetAll(clearMoveMode = true)
+        sm.resetAll(clearMoveMode = true)
+        assertFalse(sm.isInteracting)
+        assertEquals(listOf(true, false), host.interactionEvents)
+    }
+
+    @Test
+    fun gestureMachine_doubleTapFiresLookupBeforeClearingInteractionAndToggleMatchesPopupWord() {
+        val host = RecordingHost()
+        val sm = createMachine(host)
+
+        // Tap 1 (opens popup)
+        sm.onDown(100f, 200f, paramX = 100, paramY = 200, timeMs = 0L, pinLocked = false)
+        sm.onUp(101f, 200f, timeMs = 70L)
+
+        // Tap 2 (toggles popup closed)
+        sm.onDown(100f, 200f, paramX = 100, paramY = 200, timeMs = 150L, pinLocked = false)
+        sm.onUp(100f, 201f, timeMs = 210L)
+
+        assertEquals(2, host.lookupCount)
+        assertEquals(
+            listOf(
+                "interacting:true",
+                "lookup",
+                "interacting:false",
+                "interacting:true",
+                "lookup",
+                "interacting:false",
+            ),
+            host.eventTimeline,
+        )
+
+        // Popup word carries an added "sentence" meta entry from onWordTap; toggle matching must still recognize it
+        val focused = ParsedWord(surface = "食べた", start = 2, end = 5, lemma = "食べる", reading = "たべる")
+        val shownInPopup = focused.copy(meta = mapOf("sentence" to "りんごを食べた。"))
+        val differentWord = ParsedWord(surface = "りんご", start = 0, end = 3, lemma = "りんご", reading = "りんご")
+
+        assertTrue(ReaderController.isSamePopupWord(shownInPopup, focused))
+        assertTrue(ReaderController.isSamePopupWord(focused.copy(start = 10, end = 13), focused))
+        assertFalse(ReaderController.isSamePopupWord(shownInPopup, differentWord))
+        assertFalse(ReaderController.isSamePopupWord(null, focused))
+    }
+
+    @Test
+    fun scrimHitRouter_prioritizesJoyconOverOverlappingCaptureWindowAndOutsideTap() {
+        // Joycon sits directly ON TOP of CaptureWindow (overlap region: x=[100..200], y=[100..200])
+        assertEquals(
+            "Touch inside overlapping Joycon must route to JOYCON, never CAPTURE",
+            ScrimTouchTarget.JOYCON,
+            ScrimHitRouter.resolveTarget(
+                rawX = 150, rawY = 150,
+                joyconLeft = 100, joyconTop = 100, joyconRight = 220, joyconBottom = 220, joyconAttached = true,
+                captureLeft = 50, captureTop = 80, captureRight = 500, captureBottom = 300, captureAttached = true,
+            ),
+        )
+
+        // Joycon sits OUTSIDE CaptureWindow -> touch on Joycon still routes to JOYCON, never OUTSIDE
+        assertEquals(
+            "Touch on Joycon outside CaptureWindow must route to JOYCON, never OUTSIDE",
+            ScrimTouchTarget.JOYCON,
+            ScrimHitRouter.resolveTarget(
+                rawX = 750, rawY = 650,
+                joyconLeft = 700, joyconTop = 600, joyconRight = 820, joyconBottom = 720, joyconAttached = true,
+                captureLeft = 50, captureTop = 80, captureRight = 500, captureBottom = 300, captureAttached = true,
+            ),
+        )
+
+        // Touch inside CaptureWindow away from Joycon routes to CAPTURE
+        assertEquals(
+            ScrimTouchTarget.CAPTURE,
+            ScrimHitRouter.resolveTarget(
+                rawX = 350, rawY = 150,
+                joyconLeft = 100, joyconTop = 100, joyconRight = 220, joyconBottom = 220, joyconAttached = true,
+                captureLeft = 50, captureTop = 80, captureRight = 500, captureBottom = 300, captureAttached = true,
+            ),
+        )
+
+        // Detached Joycon never intercepts touches destined for CaptureWindow
+        assertEquals(
+            ScrimTouchTarget.CAPTURE,
+            ScrimHitRouter.resolveTarget(
+                rawX = 150, rawY = 150,
+                joyconLeft = 100, joyconTop = 100, joyconRight = 220, joyconBottom = 220, joyconAttached = false,
+                captureLeft = 50, captureTop = 80, captureRight = 500, captureBottom = 300, captureAttached = true,
+            ),
+        )
+
+        // Touch outside both Joycon and CaptureWindow routes to OUTSIDE (closes popups)
+        assertEquals(
+            ScrimTouchTarget.OUTSIDE,
+            ScrimHitRouter.resolveTarget(
+                rawX = 10, rawY = 10,
+                joyconLeft = 700, joyconTop = 600, joyconRight = 820, joyconBottom = 720, joyconAttached = true,
+                captureLeft = 50, captureTop = 80, captureRight = 500, captureBottom = 300, captureAttached = true,
+            ),
+        )
     }
 }

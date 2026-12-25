@@ -200,11 +200,11 @@ class RubyAlignerTest {
     }
 
     @Test
-    fun multiLineSpacingConstraints_preventsOverlappingLineAbove() {
+    fun multiLineSpacingConstraints_preservesFullPillHeightAndSuppressesInactiveLines() {
         val target = android.graphics.RectF(100f, 120f, 140f, 150f).apply {
             left = 100f; top = 120f; right = 140f; bottom = 150f
         }
-        // Line above ends at Y=115, available gap is 120 - 115 = 5px (tight!)
+        // Line above ends at Y=115, available gap is 120 - 115 = 5px (tight VN spacing!)
         val tightConstraint = SpacingConstraint(
             hasLineAbove = true,
             lineAboveBottom = 115f,
@@ -223,7 +223,7 @@ class RubyAlignerTest {
             )
         )
 
-        // When focused on active line, ruby is allowed and clamped
+        // When focused on active line, ruby is allowed and preserves FULL pill height (never squashed!)
         val activeConstraint = tightConstraint.copy(isActiveLine = true)
         org.junit.Assert.assertTrue(
             RubyAligner.shouldRenderRuby(
@@ -236,17 +236,18 @@ class RubyAlignerTest {
             )
         )
 
-        // Top is clamped so it never overlaps lineAboveBottom
         val (clampedTop, clampedBottom) = RubyAligner.clampHorizontalRubyTop(
             targetTop = target.top,
             pillH = 16f,
             constraint = activeConstraint,
             minMargin = 1.5f,
         )
-        org.junit.Assert.assertTrue("Clamped top ($clampedTop) must be >= lineAboveBottom + margin (116.5)", clampedTop >= 116.5f)
-        org.junit.Assert.assertTrue("Clamped top ($clampedTop) must be <= bottom - margin (${clampedBottom - 1.5f})", clampedTop <= clampedBottom - 1.5f)
+        assertEquals("Bottom must sit cleanly above active target kanji", 118.5f, clampedBottom, 0.001f)
+        assertEquals("Pill height must never collapse below pillH (16px)", 16f, clampedBottom - clampedTop, 0.001f)
+        assertEquals("Full-height top sits at bottom - pillH", 102.5f, clampedTop, 0.001f)
+        assertTrue("Tight VN pill must be detected as overlapping line above", clampedTop < activeConstraint.lineAboveBottom + 1.5f)
 
-        // Inverted space protection: when lineAboveBottom is lower than target.top, safeTop must never exceed bottom
+        // Inverted space protection: when lineAboveBottom is lower than target.top, never invert or squash
         val invertedConstraint = SpacingConstraint(hasLineAbove = true, lineAboveBottom = 200f, isActiveLine = true)
         val (safeT, safeB) = RubyAligner.clampHorizontalRubyTop(
             targetTop = target.top,
@@ -254,6 +255,154 @@ class RubyAlignerTest {
             constraint = invertedConstraint,
             minMargin = 1.5f,
         )
-        org.junit.Assert.assertTrue("Top ($safeT) must be <= bottom - minMargin (${safeB - 1.5f}) and never inverted", safeT <= safeB - 1.5f)
+        assertEquals("Inverted constraint must still preserve full pillH", 16f, safeB - safeT, 0.001f)
+        assertTrue("Top ($safeT) must be <= bottom - minMargin (${safeB - 1.5f})", safeT <= safeB - 1.5f)
+    }
+
+    @Test
+    fun tightVnMultiLine_andTopCanvasEdge_neverCollapseOrClipHorizontalPill() {
+        // Dense VN 2-line textbox: Line 1 bottom = 70px, Line 2 top = 76px (6px gap), pillH = 22px
+        val denseVn = SpacingConstraint(hasLineAbove = true, lineAboveBottom = 70f, isActiveLine = true, isDense = true)
+        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(
+            targetTop = 76f,
+            pillH = 22f,
+            constraint = denseVn,
+            minMargin = 3.6f,
+            minTop = 3f,
+        )
+        assertEquals(72.4f, bottom, 0.001f)
+        assertEquals(50.4f, top, 0.001f)
+        assertEquals("Dense VN pill must keep full 22px height", 22f, bottom - top, 0.001f)
+        assertTrue("Pill stays inside canvas top edge", top >= 3f)
+
+        // Generous gap: Line 1 bottom = 40px, Line 2 top = 90px, pillH = 22px -> no overlap with Line 1
+        val spacious = SpacingConstraint(hasLineAbove = true, lineAboveBottom = 40f, isActiveLine = true, isDense = true)
+        val (sTop, sBottom) = RubyAligner.clampHorizontalRubyTop(
+            targetTop = 90f,
+            pillH = 22f,
+            constraint = spacious,
+            minMargin = 3.6f,
+            minTop = 3f,
+        )
+        assertEquals(22f, sBottom - sTop, 0.001f)
+        assertTrue("Spacious gap pill must clear line above", sTop >= 40f + 3.6f)
+
+        // Top canvas edge guard when no line is above (Line 1 close to y = 0)
+        val noLineAbove = SpacingConstraint(hasLineAbove = false, isActiveLine = true, isDense = false)
+        val (edgeTop, edgeBottom) = RubyAligner.clampHorizontalRubyTop(
+            targetTop = 10f,
+            pillH = 18f,
+            constraint = noLineAbove,
+            minMargin = 3.6f,
+            minTop = 3f,
+        )
+        assertEquals("Top-edge clamped pill must not clip above minTop", 3f, edgeTop, 0.001f)
+        assertEquals("Top-edge clamped pill must preserve full 18px height", 18f, edgeBottom - edgeTop, 0.001f)
+    }
+
+    @Test
+    fun verticalTategakiTightColumns_andRightCanvasEdge_neverCollapseOrClipPill() {
+        // Tight vertical columns: active column right = 170px, adjacent column left = 176px (6px gap), pillW = 20px
+        val tightCol = SpacingConstraint(hasLineRight = true, lineRightLeft = 176f, isActiveLine = true, isDense = true)
+        val (left, right) = RubyAligner.clampVerticalRubyLeft(
+            targetRight = 170f,
+            pillW = 20f,
+            constraint = tightCol,
+            minMargin = 3.6f,
+            maxRight = 260f,
+        )
+        assertEquals("Left must sit cleanly to the right of active kanji", 173.6f, left, 0.001f)
+        assertEquals("Vertical pill width must never collapse below pillW", 20f, right - left, 0.001f)
+        assertTrue("Tight column pill must be detected as overlapping adjacent column", right > tightCol.lineRightLeft - 3.6f)
+
+        // Inverted vertical constraint: lineRightLeft < targetRight
+        val invertedCol = SpacingConstraint(hasLineRight = true, lineRightLeft = 50f, isActiveLine = true)
+        val (invL, invR) = RubyAligner.clampVerticalRubyLeft(
+            targetRight = 170f,
+            pillW = 20f,
+            constraint = invertedCol,
+            minMargin = 3.6f,
+        )
+        assertEquals(20f, invR - invL, 0.001f)
+        assertTrue(invR >= invL + 3.6f)
+
+        // Right canvas edge guard when no column is to the right
+        val noRightCol = SpacingConstraint(hasLineRight = false, isActiveLine = true)
+        val (edgeL, edgeR) = RubyAligner.clampVerticalRubyLeft(
+            targetRight = 210f,
+            pillW = 18f,
+            constraint = noRightCol,
+            minMargin = 3.6f,
+            maxRight = 217f,
+        )
+        assertEquals("Right-edge clamped pill must stay inside maxRight", 217f, edgeR, 0.001f)
+        assertEquals("Right-edge clamped pill must preserve full 18px width", 18f, edgeR - edgeL, 0.001f)
+    }
+
+    @Test
+    fun resolveCompactTextSize_compactsOnlyWhenReadableFloorFitsOtherwisePreservesFullSize() {
+        // Linear font model: pillThickness = textSize * 1.2 + padTotal (padTotal = 4px)
+        val padTotal = 4f
+        val measure: (Float) -> Float = { sz -> sz * 1.2f + padTotal }
+        val baseSize = 30f // basePill = 40px, floor = max(19.5, 21.6) = 21.6 -> minPill = 29.92px
+        val minReadable = 19.5f // e.g. 6.5dp @ 3x
+
+        // 1. Plenty of room (50px >= 40px) -> keeps full baseSize
+        assertEquals(
+            baseSize,
+            RubyAligner.resolveCompactTextSize(baseSize, measure(baseSize), padTotal, 50f, minReadable, measurePillThickness = measure),
+            0.001f,
+        )
+
+        // 2. Moderately tight gap (34px: between minPill 29.92 and basePill 40) -> compacts smoothly to fit <= 34px
+        val compacted = RubyAligner.resolveCompactTextSize(
+            baseTextSize = baseSize,
+            basePillThickness = measure(baseSize),
+            padTotal = padTotal,
+            availableSpace = 34f,
+            minReadableTextSize = minReadable,
+            keepCompactedIfStillOverflowing = false,
+            measurePillThickness = measure,
+        )
+        assertTrue("Compacted size ($compacted) must be smaller than base ($baseSize)", compacted < baseSize)
+        assertTrue("Compacted size ($compacted) must respect 0.72 floor (21.6)", compacted >= 21.6f - 0.01f)
+        assertTrue("Compacted pill (${measure(compacted)}) must fit inside 34px gap", measure(compacted) <= 34f + 0.01f)
+
+        // 3. Dense VN gap (6px < minPill 29.92px) with adjacent line -> restores full baseSize (no unreadable shrink!)
+        val denseChoice = RubyAligner.resolveCompactTextSize(
+            baseTextSize = baseSize,
+            basePillThickness = measure(baseSize),
+            padTotal = padTotal,
+            availableSpace = 6f,
+            minReadableTextSize = minReadable,
+            keepCompactedIfStillOverflowing = false,
+            measurePillThickness = measure,
+        )
+        assertEquals("Dense VN gap must keep full baseSize for solid masking pill", baseSize, denseChoice, 0.001f)
+
+        // 4. Canvas edge with tiny space (6px) and keepCompactedIfStillOverflowing=true -> uses readable floor
+        val edgeChoice = RubyAligner.resolveCompactTextSize(
+            baseTextSize = baseSize,
+            basePillThickness = measure(baseSize),
+            padTotal = padTotal,
+            availableSpace = 6f,
+            minReadableTextSize = minReadable,
+            keepCompactedIfStillOverflowing = true,
+            measurePillThickness = measure,
+        )
+        assertEquals("Canvas edge fallback should use compact floor (21.6)", 21.6f, edgeChoice, 0.01f)
+
+        // 5. Base text size already smaller than minReadableTextSize -> never grows!
+        val alreadySmall = 16.5f // 5.5dp @ 3x < 6.5dp @ 3x
+        val smallChoice = RubyAligner.resolveCompactTextSize(
+            baseTextSize = alreadySmall,
+            basePillThickness = measure(alreadySmall),
+            padTotal = padTotal,
+            availableSpace = 10f,
+            minReadableTextSize = minReadable,
+            keepCompactedIfStillOverflowing = true,
+            measurePillThickness = measure,
+        )
+        assertEquals("Compaction must never enlarge already-small text", alreadySmall, smallChoice, 0.001f)
     }
 }

@@ -17,6 +17,7 @@ enum class RescanPauseReason {
     HIDDEN,
     OCR_RUNNING,
     OVERLAY_OVERLAP,
+    JOYCON_ACTIVE,
 }
 
 enum class RescanState(val code: Int, val label: String) {
@@ -90,6 +91,7 @@ class AutoRescanController(
 
     private val pauseReasons = HashSet<RescanPauseReason>()
     private var lastSampledNs: Long = 0L
+    private var lastChangeCheckNs: Long = 0L
     private var lastState: RescanState = RescanState.IDLE
     private var lastRecommendedPollMs: Int = POLL_IDLE_MS
     private var lastOscMask: Int = 0
@@ -105,6 +107,14 @@ class AutoRescanController(
     val isPaused: Boolean
         get() = synchronized(lock) { pauseReasons.isNotEmpty() }
 
+    /**
+     * Returns true if any pause reason OTHER than [RescanPauseReason.DISABLED] is active
+     * (e.g. Freeze Frame, open popup, Joycon interaction, dragging, OCR running, own UI, hidden, overlap).
+     */
+    fun hasActiveNonDisabledPauseReasons(): Boolean = synchronized(lock) {
+        pauseReasons.any { it != RescanPauseReason.DISABLED }
+    }
+
     val currentState: RescanState
         get() = synchronized(lock) { if (pauseReasons.isNotEmpty()) RescanState.PAUSED else lastState }
 
@@ -114,9 +124,8 @@ class AutoRescanController(
         this.cooldownMs = cooldownMs.coerceIn(0, 2000)
         if (nativeHandle != 0L) {
             GakuNative.nativeConfigureRescan(nativeHandle, this.staticMs, this.cooldownMs, sensitivity.deadband)
-        } else {
-            fallback.configure(this.staticMs, this.cooldownMs, sensitivity.deadband)
         }
+        fallback.configure(this.staticMs, this.cooldownMs, sensitivity.deadband)
     }
 
     private val activeOverlayBounds = ArrayList<Rect>()
@@ -129,14 +138,14 @@ class AutoRescanController(
         if (wasPaused != nowPaused) {
             if (nativeHandle != 0L) {
                 GakuNative.nativeSetRescanPaused(nativeHandle, nowPaused)
-            } else {
-                fallback.setPaused(nowPaused)
             }
+            fallback.setPaused(nowPaused)
             if (nowPaused) {
                 lastState = RescanState.PAUSED
                 lastRecommendedPollMs = POLL_IDLE_MS
             } else {
                 lastSampledNs = 0L
+                lastChangeCheckNs = 0L
                 lastState = RescanState.IDLE
             }
         }
@@ -211,10 +220,10 @@ class AutoRescanController(
     fun reset(clearDedup: Boolean = true) = synchronized(lock) {
         if (nativeHandle != 0L) {
             GakuNative.nativeResetRescan(nativeHandle)
-        } else {
-            fallback.reset()
         }
+        fallback.reset()
         lastSampledNs = 0L
+        lastChangeCheckNs = 0L
         lastRecommendedPollMs = POLL_IDLE_MS
         lastState = if (pauseReasons.isNotEmpty()) RescanState.PAUSED else RescanState.IDLE
         if (clearDedup) lastOcrNormalized = null
@@ -223,9 +232,8 @@ class AutoRescanController(
     fun notifyOcrComplete(timestampNs: Long = System.nanoTime()) = synchronized(lock) {
         if (nativeHandle != 0L) {
             GakuNative.nativeNotifyOcrComplete(nativeHandle, timestampNs)
-        } else {
-            fallback.notifyOcrComplete(timestampNs)
         }
+        fallback.notifyOcrComplete(timestampNs)
         lastState = if (pauseReasons.isNotEmpty()) RescanState.PAUSED else RescanState.COOLDOWN
         lastRecommendedPollMs = POLL_IDLE_MS
     }
@@ -260,17 +268,71 @@ class AutoRescanController(
         timestampNs: Long = System.nanoTime(),
     ): Unit = synchronized(lock) {
         if (roiW < 4 || roiH < 4 || imgW <= 0 || imgH <= 0) return@synchronized
+        lastChangeCheckNs = 0L
         if (nativeHandle != 0L && rgbaBuffer.isDirect) {
             GakuNative.nativeUpdateRescanBaseline(
                 nativeHandle, rgbaBuffer, rowStride, pixelStride,
                 imgW, imgH, roiX, roiY, roiW, roiH, timestampNs,
             )
-        } else {
-            fallback.updateBaselineFromRgba(
-                rgbaBuffer, rowStride, pixelStride,
-                imgW, imgH, roiX, roiY, roiW, roiH, timestampNs,
-            )
         }
+        fallback.updateBaselineFromRgba(
+            rgbaBuffer, rowStride, pixelStride,
+            imgW, imgH, roiX, roiY, roiW, roiH, timestampNs,
+        )
+    }
+
+    /**
+     * Lightweight visual-change check against the current post-render baseline without triggering OCR
+     * or advancing settle timers. Runs even when [RescanPauseReason.DISABLED] is active so stale word
+     * pitch colours clear immediately when the underlying image changes, while staying silent whenever
+     * any non-disabled pause reason (Freeze Frame, popup, Joycon, dragging, OCR, etc.) is active.
+     */
+    fun detectChangeOnly(
+        rgbaBuffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
+        imgW: Int,
+        imgH: Int,
+        roi: Rect,
+        timestampNs: Long = System.nanoTime(),
+        enforceAdaptiveThrottle: Boolean = true,
+    ): Boolean = detectChangeOnly(
+        rgbaBuffer, rowStride, pixelStride, imgW, imgH,
+        roi.left, roi.top, roi.width(), roi.height(), timestampNs, enforceAdaptiveThrottle,
+    )
+
+    fun detectChangeOnly(
+        rgbaBuffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
+        imgW: Int,
+        imgH: Int,
+        roiX: Int,
+        roiY: Int,
+        roiW: Int,
+        roiH: Int,
+        timestampNs: Long = System.nanoTime(),
+        enforceAdaptiveThrottle: Boolean = true,
+    ): Boolean = synchronized(lock) {
+        if (pauseReasons.any { it != RescanPauseReason.DISABLED }) return false
+        if (roiW < 4 || roiH < 4 || imgW <= 0 || imgH <= 0) return false
+
+        currentCropRect.set(roiX, roiY, roiX + roiW, roiY + roiH)
+        if (hasOverlayOverlapLocked(currentCropRect)) {
+            setPauseReasonLocked(RescanPauseReason.OVERLAY_OVERLAP, true)
+            return false
+        }
+
+        if (enforceAdaptiveThrottle && lastChangeCheckNs > 0L) {
+            val minIntervalNs = POLL_IDLE_MS * 1_000_000L
+            if (timestampNs - lastChangeCheckNs < minIntervalNs) return false
+        }
+        lastChangeCheckNs = timestampNs
+
+        fallback.detectChangeAgainstBaseline(
+            rgbaBuffer, rowStride, pixelStride,
+            imgW, imgH, roiX, roiY, roiW, roiH,
+        )
     }
 
     /**
@@ -533,6 +595,23 @@ internal class KotlinRescanFallback(
         hasPrev2 = false
         stableSinceNs = timestampNs
         if (!paused && state != RescanState.COOLDOWN) state = RescanState.IDLE
+    }
+
+    fun detectChangeAgainstBaseline(
+        buf: ByteBuffer, rowStride: Int, pixelStride: Int,
+        imgW: Int, imgH: Int, roiX: Int, roiY: Int, roiW: Int, roiH: Int,
+    ): Boolean {
+        if (!hasBaseline) return false
+        downsampleRgbaToLuma(buf, rowStride, pixelStride, imgW, imgH, roiX, roiY, roiW, roiH, scratchLuma)
+        val staticRawThresh = (tileStaticThresh * kTilePixels).toInt()
+        if (hasPrev) {
+            lumaTileSad(scratchLuma, prevLuma, vsPrevSads)
+            updateOscillation(scratchLuma, vsPrevSads, staticRawThresh)
+        }
+        lumaTileSad(scratchLuma, baselineLuma, tileSads)
+        val baseSummary = summarize(tileSads, staticRawThresh)
+        pushHistory(scratchLuma)
+        return isChanged(baseSummary)
     }
 
     fun processRgba(

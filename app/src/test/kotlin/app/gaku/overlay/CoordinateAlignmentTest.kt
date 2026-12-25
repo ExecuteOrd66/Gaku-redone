@@ -246,4 +246,25 @@ class CoordinateAlignmentTest {
         )
         assertNull(outsideRight)
     }
+
+    @Test
+    fun mapViewRectToBitmapRect_outArrayOverload_matchesAllocatingVariant() {
+        val out = IntArray(4)
+        val ok = mapViewRectToBitmapRect(
+            viewLeft = 107f, viewTop = 47f, viewRight = 147f, viewBottom = 87f,
+            destLeft = 7f, destTop = 7f, destRight = 407f, destBottom = 207f,
+            bmpWidth = 300, bmpHeight = 150,
+            out = out,
+        )
+        org.junit.Assert.assertTrue(ok)
+        assertArrayEquals(intArrayOf(75, 30, 105, 60), out)
+
+        val empty = mapViewRectToBitmapRect(
+            viewLeft = 10f, viewTop = 0f, viewRight = 50f, viewBottom = 6f,
+            destLeft = 7f, destTop = 7f, destRight = 307f, destBottom = 107f,
+            bmpWidth = 300, bmpHeight = 100,
+            out = out,
+        )
+        org.junit.Assert.assertFalse(empty)
+    }
 }

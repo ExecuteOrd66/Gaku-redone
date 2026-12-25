@@ -32,6 +32,7 @@ interface JoyconBubbleCallbacks {
     fun onStepLine(delta: Int)
     fun onStepWord(delta: Int)
     fun onLookupFocusedWord()
+    fun onInteractionChanged(active: Boolean) {}
 }
 
 // -----------------------------------------------------------------------------------------------
@@ -331,6 +332,7 @@ internal interface JoyconGestureHost {
     fun onMoveModeExited(persist: Boolean, withSettleHaptic: Boolean)
     fun onDragBubbleTo(x: Int, y: Int)
     fun onStartFling(vxPxPerSec: Float, vyPxPerSec: Float)
+    fun onInteractionChanged(active: Boolean) {}
 }
 
 /**
@@ -359,6 +361,9 @@ internal class JoyconGestureStateMachine(
     var touching: Boolean = false; private set
     var currentRepeatIntervalMs: Long = JoyconSteeringMath.MAX_REPEAT_INTERVAL_MS; private set
 
+    val isInteracting: Boolean get() = touching || isMoveMode
+    private var lastNotifiedInteracting = false
+
     private var moveModeTriggeredThisGesture = false
     private var hasMovedInMoveMode = false
     private var hasSteppedThisGesture = false
@@ -378,6 +383,14 @@ internal class JoyconGestureStateMachine(
 
     private val rawVelocity = JoyconRawVelocityTracker()
 
+    private fun syncInteractionState() {
+        val now = isInteracting
+        if (now != lastNotifiedInteracting) {
+            lastNotifiedInteracting = now
+            host.onInteractionChanged(now)
+        }
+    }
+
     fun enterMoveModeExternally() {
         host.cancelHold()
         host.cancelRepeat()
@@ -389,6 +402,7 @@ internal class JoyconGestureStateMachine(
         hasMovedInMoveMode = false
         val wasMoveMode = isMoveMode
         isMoveMode = true
+        syncInteractionState()
         host.onSpringPuckToCenter()
         host.onMoveModeEntered(withHaptic = !wasMoveMode)
     }
@@ -406,6 +420,7 @@ internal class JoyconGestureStateMachine(
         host.cancelRepeat()
 
         touching = true
+        syncInteractionState()
         moveModeTriggeredThisGesture = false
         hasMovedInMoveMode = caughtFling
         hasSteppedThisGesture = false
@@ -556,12 +571,14 @@ internal class JoyconGestureStateMachine(
                 isMoveMode = false
                 host.onMoveModeExited(persist = false, withSettleHaptic = false)
             }
+            syncInteractionState()
             return
         }
 
         if (!moveModeTriggeredThisGesture && !hasSteppedThisGesture && maxDistPx < tapSlopPx && elapsed < tapTimeoutMs) {
             host.onLookupFocusedWord()
         }
+        syncInteractionState()
     }
 
     fun onCancel() {
@@ -580,13 +597,18 @@ internal class JoyconGestureStateMachine(
             hasMovedInMoveMode = false
             host.onMoveModeExited(persist = shouldPersist, withSettleHaptic = false)
         }
+        syncInteractionState()
     }
 
     fun onFlingSettled() {
-        if (!isMoveMode) return
+        if (!isMoveMode) {
+            syncInteractionState()
+            return
+        }
         isMoveMode = false
         hasMovedInMoveMode = false
         host.onMoveModeExited(persist = true, withSettleHaptic = true)
+        syncInteractionState()
     }
 
     fun resetAll(clearMoveMode: Boolean = true) {
@@ -604,6 +626,7 @@ internal class JoyconGestureStateMachine(
             hasMovedInMoveMode = false
             host.onMoveModeExited(persist = false, withSettleHaptic = false)
         }
+        syncInteractionState()
     }
 }
 
@@ -807,6 +830,11 @@ class JoyconBubble(
 
         override fun onStartFling(vxPxPerSec: Float, vyPxPerSec: Float) {
             startMomentumFling(vxPxPerSec, vyPxPerSec)
+            syncInteractionCallback()
+        }
+
+        override fun onInteractionChanged(active: Boolean) {
+            syncInteractionCallback()
         }
     }
 
@@ -820,6 +848,21 @@ class JoyconBubble(
         maxSpeedDeflectionPx = ctx.dp(JoyconSteeringMath.MAX_SPEED_DEFLECTION_DP),
         flingSpeedThresholdPxPerSec = ctx.dp(220f),
     )
+
+    private var lastReportedInteracting = false
+
+    val isInteracting: Boolean
+        get() = gesture.touching || gesture.isMoveMode || flingAnimator?.isRunning == true
+
+    private fun syncInteractionCallback() {
+        val active = isInteracting
+        if (active != lastReportedInteracting) {
+            lastReportedInteracting = active
+            callbacks.onInteractionChanged(active)
+        }
+    }
+
+    fun screenRect(): Rect = if (view.isAttachedToWindow) Overlay.screenRect(view) else Rect()
 
     val view: View = object : View(ctx) {
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1032,6 +1075,7 @@ class JoyconBubble(
                         settled = true
                         flingAnimator = null
                         gesture.onFlingSettled()
+                        syncInteractionCallback()
                     }
                 }
             })
@@ -1127,7 +1171,10 @@ class JoyconBubble(
 
     /** Reloads and clamps position for the current screen orientation & updates WindowManager if attached. */
     fun reclampForScreenChange() {
-        gestureHost.cancelFlingExternally()
+        if (gestureHost.cancelFlingExternally()) {
+            gesture.onFlingSettled()
+        }
+        syncInteractionCallback()
         loadPositionForCurrentScreen()
         if (view.isAttachedToWindow && !isTemporarilyHidden) {
             Overlay.update(wm, view, params)
@@ -1141,6 +1188,7 @@ class JoyconBubble(
         if (hidden) {
             springAnimator?.cancel()
             gesture.resetAll(clearMoveMode = true)
+            syncInteractionCallback()
             view.animate().cancel()
             view.scaleX = 1f
             view.scaleY = 1f
@@ -1165,7 +1213,7 @@ class JoyconBubble(
         if (isTemporarilyHidden) return
         val prevX = params.x
         val prevY = params.y
-        if (!gesture.touching && !gesture.isMoveMode && flingAnimator?.isRunning != true) {
+        if (!isInteracting) {
             loadPositionForCurrentScreen()
         }
         if (!view.isAttachedToWindow) {
@@ -1180,6 +1228,7 @@ class JoyconBubble(
         visible = false
         springAnimator?.cancel()
         gesture.resetAll(clearMoveMode = true)
+        syncInteractionCallback()
         view.animate().cancel()
         view.scaleX = 1f
         view.scaleY = 1f

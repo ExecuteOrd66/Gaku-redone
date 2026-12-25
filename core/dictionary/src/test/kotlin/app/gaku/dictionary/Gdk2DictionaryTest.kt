@@ -117,6 +117,55 @@ class Gdk2DictionaryTest {
         assertEquals(listOf("eat", "food"), info.meanings)
     }
 
+    @Test
+    fun pitchCacheCachesHitsMissesAndClearsOnClose() {
+        var lookupCalls = 0
+        val dict = Dictionary.forPitchCacheTest { key, _, _ ->
+            lookupCalls++
+            when (key) {
+                "食べる" -> listOf(2)
+                "ねこ" -> listOf(1)
+                "たべる" -> listOf(2)
+                else -> emptyList()
+            }
+        }
+
+        // 1. Repeated hit lookup invokes backend only once
+        assertEquals(listOf(2), dict.pitch("食べる", "たべる"))
+        assertEquals(1, lookupCalls)
+        assertEquals(listOf(2), dict.pitch("食べる", "たべる"))
+        assertEquals(listOf(2), dict.pitch("食べる", "たべる"))
+        assertEquals("Cached pitch hit must not re-invoke backend", 1, lookupCalls)
+
+        // 2. Kanji miss -> hiragana fallback hit caches resolved result
+        assertEquals(listOf(1), dict.pitch("猫", "ねこ"))
+        assertEquals(3, lookupCalls) // "猫" (miss) + "ねこ" (hit)
+        assertEquals(listOf(1), dict.pitch("猫", "ねこ"))
+        assertEquals("Cached fallback hit must not re-invoke backend", 3, lookupCalls)
+
+        // 3. Negative (emptyList) miss is also cached so repeated misses skip backend
+        assertEquals(emptyList<Int>(), dict.pitch("存在しない語", "そんざいしないご"))
+        val afterFirstMiss = lookupCalls
+        assertEquals(5, afterFirstMiss) // direct + hira fallback
+        assertEquals(emptyList<Int>(), dict.pitch("存在しない語", "そんざいしないご"))
+        assertEquals(emptyList<Int>(), dict.pitch("存在しない語", "そんざいしないご"))
+        assertEquals("Cached emptyList() miss must not re-invoke backend", afterFirstMiss, lookupCalls)
+
+        // 4. Blank reading shares cache entry with reading == expression
+        assertEquals(listOf(2), dict.pitch("たべる", ""))
+        assertEquals(afterFirstMiss + 1, lookupCalls)
+        assertEquals(listOf(2), dict.pitch("たべる", "たべる"))
+        assertEquals(afterFirstMiss + 1, lookupCalls)
+
+        assertTrue("Expected populated pitchCache before close()", dict.pitchCacheSizeForTest() >= 4)
+
+        // 5. close() clears pitchCache and prevents further lookups
+        dict.close()
+        assertEquals("close() must clear pitchCache", 0, dict.pitchCacheSizeForTest())
+        assertEquals(emptyList<Int>(), dict.pitch("食べる", "たべる"))
+        assertEquals(afterFirstMiss + 1, lookupCalls)
+    }
+
     // ------------------------------------------------------------------------------------------ Native JNI: JP-Lex & Bundled GDK2
 
     @Test
@@ -199,8 +248,11 @@ class Gdk2DictionaryTest {
                 deinfMatches.any { it.term == "食べる" && it.reason.isNotEmpty() },
             )
 
-            // 3. Kanjium pitch accent lookups (single & multi-reading)
+            // 3. Kanjium pitch accent lookups (single, multi-reading, and cached hit/miss parity)
             assertEquals(listOf(2), dict.pitch("食べる", "たべる"))
+            assertEquals(listOf(2), dict.pitch("食べる", "たべる"))
+            assertEquals(emptyList<Int>(), dict.pitch("存在しないピッチ語", "そんざいしないぴっちご"))
+            assertEquals(emptyList<Int>(), dict.pitch("存在しないピッチ語", "そんざいしないぴっちご"))
             val nihonPitch = dict.pitch("日本", "にほん")
             val nipponPitch = dict.pitch("日本", "にっぽん")
             assertTrue("Expected pitch for 日本(にほん)", nihonPitch.isNotEmpty())

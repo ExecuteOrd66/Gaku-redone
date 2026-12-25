@@ -2,6 +2,7 @@ package app.gaku.overlay
 
 import app.gaku.cards.Hatsuon
 import app.gaku.cards.KanjiEtymology
+import app.gaku.model.ParsedWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -76,5 +77,31 @@ class WordPopupDetailTest {
         assertEquals(Hatsuon.Pattern.ATAMADAKA, Hatsuon.info("いのち", 1).pattern)
         assertEquals(Hatsuon.Pattern.NAKADAKA, Hatsuon.info("こころ", 2).pattern)
         assertEquals(Hatsuon.Pattern.ODAKA, Hatsuon.info("はな", 2).pattern)
+    }
+
+    @Test
+    fun testWordVsSentenceTtsTargetSelection() {
+        val word = ParsedWord(
+            surface = "食べた",
+            start = 5,
+            end = 8,
+            lemma = "食べる",
+            reading = "たべる",
+        )
+        val sentence = "昨日りんごを食べた。"
+
+        // Popup audio button (speakSentence = false) speaks ONLY the specific word
+        assertEquals("たべる", resolveWordSpeakText(word, sentence, speakSentence = false))
+
+        // Reading -> lemma -> surface fallback chain for word-only TTS
+        val noReading = word.copy(reading = "")
+        assertEquals("食べる", resolveWordSpeakText(noReading, sentence, speakSentence = false))
+        val surfaceOnly = word.copy(reading = "  ", lemma = "")
+        assertEquals("食べた", resolveWordSpeakText(surfaceOnly, sentence, speakSentence = false))
+
+        // Top speak button (speakSentence = true) speaks the sentence, falling back to word only if blank
+        assertEquals(sentence, resolveWordSpeakText(word, "  $sentence  ", speakSentence = true))
+        assertEquals("たべる", resolveWordSpeakText(word, "   ", speakSentence = true))
+        assertEquals("たべる", resolveWordSpeakText(word, null, speakSentence = true))
     }
 }

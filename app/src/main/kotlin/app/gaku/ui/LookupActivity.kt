@@ -40,6 +40,7 @@ import app.gaku.overlay.HeliumMarkdownRenderer
 import app.gaku.overlay.WordActions
 import app.gaku.overlay.WordDetailView
 import app.gaku.overlay.dpi
+import app.gaku.overlay.resolveWordSpeakText
 import io.gaku.ai.ExplainRequest
 import io.gaku.ai.ExplainStreamEvent
 import kotlinx.coroutines.Dispatchers
@@ -321,8 +322,13 @@ class LookupActivity : BaseActivity(), WordActions {
     }
 
     override fun onSpeak(word: ParsedWord, speakSentence: Boolean) {
-        val text = sentence().ifBlank { input.text.toString().trim().ifBlank { word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } } } }
-        app.tts.speakAsync(text, app.settings.toTtsConfig())
+        val sent = if (speakSentence) {
+            sentence().ifBlank { input.text.toString().trim() }
+        } else {
+            ""
+        }
+        val text = resolveWordSpeakText(word, sent, speakSentence)
+        if (text.isNotEmpty()) app.tts.speakAsync(text, app.settings.toTtsConfig())
     }
 
     override fun onExplainWord(word: ParsedWord) {

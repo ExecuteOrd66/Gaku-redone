@@ -185,4 +185,130 @@ class AutoRescanControllerTest {
         assertFalse(ctrl.isPaused)
         ctrl.close()
     }
+
+    @Test
+    fun joyconActivePausesAutoRescanAndCountsAsNonDisabledPauseReason() {
+        val ctrl = AutoRescanController(staticMs = 100, cooldownMs = 100, useNativeIfAvailable = false)
+        val w = 128
+        val h = 64
+        val rowStride = w * 4
+        val frameA = makeRgbaFrame(w, h, fillLuma = 20)
+        val frameB = makeRgbaFrame(w, h, fillLuma = 20, bx0 = 10, by0 = 10, bx1 = 118, by1 = 54, blockLuma = 230)
+
+        var tNs = 1_000_000_000L
+        ctrl.updateBaseline(frameA, rowStride, 4, w, h, 0, 0, w, h, tNs)
+        assertFalse(ctrl.isPaused)
+        assertFalse(ctrl.hasActiveNonDisabledPauseReasons())
+
+        // DISABLED alone is NOT a non-disabled pause reason
+        ctrl.setPauseReason(RescanPauseReason.DISABLED, true)
+        assertTrue(ctrl.isPaused)
+        assertFalse(ctrl.hasActiveNonDisabledPauseReasons())
+        ctrl.setPauseReason(RescanPauseReason.DISABLED, false)
+
+        // JOYCON_ACTIVE pauses both processFrame and detectChangeOnly
+        ctrl.setPauseReason(RescanPauseReason.JOYCON_ACTIVE, true)
+        assertTrue(ctrl.isPaused)
+        assertTrue(ctrl.hasActiveNonDisabledPauseReasons())
+        assertTrue(RescanPauseReason.JOYCON_ACTIVE in ctrl.telemetrySnapshot().pausedReasons)
+        assertEquals(RescanState.PAUSED, ctrl.currentState)
+        tNs += 60_000_000L
+        assertNull(ctrl.processFrame(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false))
+        assertFalse(ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false))
+
+        // Post-interaction baseline refresh absorbs Joycon cursor/furigana change before resuming
+        tNs += 45_000_000L
+        ctrl.updateBaseline(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs)
+        ctrl.setPauseReason(RescanPauseReason.JOYCON_ACTIVE, false)
+        assertFalse(ctrl.isPaused)
+        assertFalse(ctrl.hasActiveNonDisabledPauseReasons())
+
+        tNs += 200_000_000L
+        val dec = ctrl.processFrame(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false)!!
+        assertEquals(RescanState.IDLE, dec.state)
+        assertFalse(dec.shouldTriggerOcr)
+        ctrl.close()
+    }
+
+    @Test
+    fun detectsVisualChangeImmediatelyRegardlessOfHighStaticMs() {
+        // Large settle time (500ms) — stale pitch colours must still detect change on the very first changed frame
+        val ctrl = AutoRescanController(staticMs = 500, cooldownMs = 150, useNativeIfAvailable = false)
+        val w = 128
+        val h = 64
+        val rowStride = w * 4
+        val frameA = makeRgbaFrame(w, h, fillLuma = 25)
+        val frameB = makeRgbaFrame(w, h, fillLuma = 25, bx0 = 12, by0 = 12, bx1 = 116, by1 = 52, blockLuma = 235)
+
+        var tNs = 1_000_000_000L
+        val d0 = ctrl.processFrame(frameA, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false)!!
+        assertEquals(RescanState.IDLE, d0.state)
+
+        // Only 16ms later (far below 500ms staticMs), first changed frame immediately reports CHANGING
+        tNs += 16_000_000L
+        val d1 = ctrl.processFrame(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false)!!
+        assertEquals(RescanState.CHANGING, d1.state)
+        assertFalse("OCR must still wait for staticMs settle", d1.shouldTriggerOcr)
+        ctrl.close()
+    }
+
+    @Test
+    fun detectChangeOnlyWorksWhenDisabledIsSolePauseReasonAndRespectsOtherPauses() {
+        val ctrl = AutoRescanController(staticMs = 500, cooldownMs = 150, useNativeIfAvailable = false)
+        val w = 128
+        val h = 64
+        val rowStride = w * 4
+        val frameA = makeRgbaFrame(w, h, fillLuma = 30)
+        val frameB = makeRgbaFrame(w, h, fillLuma = 30, bx0 = 8, by0 = 8, bx1 = 120, by1 = 56, blockLuma = 240)
+
+        ctrl.setPauseReason(RescanPauseReason.DISABLED, true)
+        var tNs = 2_000_000_000L
+
+        // Before baseline exists, change-only returns false
+        assertFalse(ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false))
+
+        // Capture post-render baseline while Auto-Rescan is OFF
+        ctrl.updateBaseline(frameA, rowStride, 4, w, h, 0, 0, w, h, tNs)
+
+        // Identical frame -> no change
+        tNs += 50_000_000L
+        assertFalse(ctrl.detectChangeOnly(frameA, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = true))
+
+        // Throttled frame (< 40ms) returns false even if frame differs
+        tNs += 10_000_000L
+        assertFalse(ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = true))
+
+        // First unthrottled changed frame (>= 40ms) detects change immediately without triggering OCR
+        tNs += 40_000_000L
+        assertTrue(ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = true))
+        assertEquals(0L, ctrl.telemetrySnapshot().triggersFired)
+
+        // Every non-DISABLED pause reason MUST block detectChangeOnly so pitch colours remain preserved
+        val blockingReasons = listOf(
+            RescanPauseReason.FREEZE_FRAME,
+            RescanPauseReason.POPUP_OPEN,
+            RescanPauseReason.JOYCON_ACTIVE,
+            RescanPauseReason.DRAGGING,
+            RescanPauseReason.OCR_RUNNING,
+            RescanPauseReason.OWN_UI,
+            RescanPauseReason.HIDDEN,
+            RescanPauseReason.OVERLAY_OVERLAP,
+        )
+        for (reason in blockingReasons) {
+            ctrl.setPauseReason(reason, true)
+            assertTrue("Expected $reason to count as active non-disabled pause", ctrl.hasActiveNonDisabledPauseReasons())
+            tNs += 50_000_000L
+            assertFalse(
+                "detectChangeOnly must return false while $reason is active",
+                ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false),
+            )
+            ctrl.setPauseReason(reason, false)
+        }
+
+        // Once non-DISABLED pauses clear (only DISABLED remains), detectChangeOnly works again
+        assertFalse(ctrl.hasActiveNonDisabledPauseReasons())
+        tNs += 50_000_000L
+        assertTrue(ctrl.detectChangeOnly(frameB, rowStride, 4, w, h, 0, 0, w, h, tNs, enforceAdaptiveThrottle = false))
+        ctrl.close()
+    }
 }

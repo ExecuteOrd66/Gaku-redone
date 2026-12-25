@@ -2,8 +2,13 @@ package app.gaku.ocr
 
 import app.gaku.model.CandidateSource
 import app.gaku.model.TextDirection
+import io.gaku.nativebridge.GakuNative
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class PaddleOcrPipelineTest {
@@ -224,4 +229,95 @@ class PaddleOcrPipelineTest {
         assertEquals("山", result.text)
         ocr.close()
     }
+
+    @Test
+    fun cachedFrameRgbaRoiChecksBoundsAndIsolatesSegBuffer() {
+        val scratch = NativeOcrOps.ScratchBuffers()
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(0, 0, 10, 10, scratch))
+
+        val frameW = 80
+        val frameH = 40
+        val stride = frameW * 4
+        val frameBuf = scratch.ensureRgbaBuffer(stride * frameH)
+        frameBuf.put(0, 0x5A.toByte())
+        scratch.markFrameRgbaValid(frameW, frameH, stride)
+
+        assertTrue(NativeOcrOps.canUseCachedFrameRoi(0, 0, frameW, frameH, scratch))
+        assertTrue(NativeOcrOps.canUseCachedFrameRoi(10, 8, 50, 20, scratch))
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(-1, 0, 10, 10, scratch))
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(0, -1, 10, 10, scratch))
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(75, 0, 10, 10, scratch))
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(0, 35, 10, 10, scratch))
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(10, 10, 0, 10, scratch))
+
+        // Writing into segRgbaDirectBuf (used by vertical/fallback segments) must NEVER overwrite rgbaDirectBuf!
+        val segBuf = scratch.ensureSegRgbaBuffer(1024)
+        assertNotSame(frameBuf, segBuf)
+        segBuf.put(0, 0x11.toByte())
+        assertEquals(0x5A.toByte(), frameBuf.get(0))
+        assertTrue(NativeOcrOps.canUseCachedFrameRoi(10, 8, 50, 20, scratch))
+
+        scratch.invalidateFrameRgba()
+        assertFalse(NativeOcrOps.canUseCachedFrameRoi(10, 8, 50, 20, scratch))
+    }
+
+    @Test
+    fun computeHorizontalCutsSnapsToInterCharValleys() {
+        val w = 250
+        val maxW = 100
+        val ink = IntArray(w) { 20 }
+        // Place low-ink valleys at x=88 and x=174 (inside [0.75*maxW .. maxW) windows)
+        ink[88] = 0
+        ink[174] = 0
+        val cuts = PaddleOcr.computeHorizontalCuts(ink, w, maxW)
+        assertArrayEquals(intArrayOf(0, 88, 174, 250), cuts)
+    }
+
+    @Test
+    fun recPreprocessFromCachedFrameRgbaMatchesFlatReference() {
+        assumeTrue("Host libgaku_native.so not loaded", GakuNative.isLoaded)
+        val frameW = 48
+        val frameH = 32
+        val stride = frameW * 4
+        val scratch = NativeOcrOps.ScratchBuffers()
+        val rgba = scratch.ensureRgbaBuffer(stride * frameH)
+        val roiX = 8; val roiY = 6; val roiW = 16; val roiH = 8
+        val roiArgb = IntArray(roiW * roiH)
+        for (y in 0 until frameH) {
+            for (x in 0 until frameW) {
+                val r = (x * 5 + y * 3) and 0xFF
+                val g = (x * 3 + y * 7) and 0xFF
+                val b = (x * 11 + y * 2) and 0xFF
+                val off = y * stride + x * 4
+                rgba.put(off, r.toByte())
+                rgba.put(off + 1, g.toByte())
+                rgba.put(off + 2, b.toByte())
+                rgba.put(off + 3, 0xFF.toByte())
+                if (x in roiX until (roiX + roiW) && y in roiY until (roiY + roiH)) {
+                    roiArgb[(y - roiY) * roiW + (x - roiX)] = rgb(r, g, b)
+                }
+            }
+        }
+        scratch.markFrameRgbaValid(frameW, frameH, stride)
+
+        val recW = 32
+        val recH = roiH // 1:1 height & width so bilinear == exact 1:1 pixel parity with flat reference
+        for (nchw in listOf(false, true)) {
+            val expected = FloatArray(3 * recW * recH)
+            NativeOcrOps.recPreprocessArgbFlat(roiArgb, nw = roiW, recW = recW, recH = recH, nchw = nchw, dst = expected)
+
+            val actual = FloatArray(3 * recW * recH)
+            assertTrue(
+                NativeOcrOps.recPreprocessFromCachedFrameRgba(
+                    srcX = roiX, srcY = roiY, srcW = roiW, srcH = roiH,
+                    recW = recW, recH = recH, nw = roiW, nchw = nchw,
+                    dst = actual, scratch = scratch,
+                ),
+            )
+            for (i in expected.indices) {
+                assertEquals("Mismatch at $i (nchw=$nchw)", expected[i], actual[i], 1e-4f)
+            }
+        }
+    }
 }
+

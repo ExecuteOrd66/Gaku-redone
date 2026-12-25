@@ -27,6 +27,8 @@ import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.TensorBuffer
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import java.security.MessageDigest
 
 /**
@@ -60,6 +62,13 @@ class LiteRtBackend private constructor(
     @Volatile
     private var closed = false
 
+    // Reusable output transfer buffers initialized after the first readFloat() verifies native size,
+    // avoiding ~2.1 MB/call Android ART Large Object Space allocations across multi-line OCR scans.
+    private var outputDirectBuf: ByteBuffer? = null
+    private var outputFloatView: FloatBuffer? = null
+    private var outputFloatArray: FloatArray? = null
+    private var reusableOutputDisabled = false
+
     override val lastNativeInferenceDurationNs: Long
         get() = if (closed) -1L else runCatching { compiledModel.lastNativeInferenceDurationNanoseconds }.getOrDefault(-1L)
 
@@ -67,12 +76,51 @@ class LiteRtBackend private constructor(
         check(!closed) { "LiteRtBackend already closed" }
         inputBuffers[0].writeFloat(input)
         compiledModel.run(inputBuffers, outputBuffers)
+
+        if (!reusableOutputDisabled) {
+            val buf = outputDirectBuf
+            val view = outputFloatView
+            val arr = outputFloatArray
+            if (buf != null && view != null && arr != null) {
+                try {
+                    buf.clear()
+                    outputBuffers[0].read(buf)
+                    view.clear()
+                    view.get(arr)
+                    return arr
+                } catch (t: Throwable) {
+                    Log.w(TAG, "TensorBuffer.read(ByteBuffer) failed; falling back to readFloat()", t)
+                    reusableOutputDisabled = true
+                    outputDirectBuf = null
+                    outputFloatView = null
+                    outputFloatArray = null
+                }
+            } else {
+                val first = outputBuffers[0].readFloat()
+                if (first.isNotEmpty() && first.size.toLong() * 4L <= Int.MAX_VALUE) {
+                    runCatching {
+                        val direct = ByteBuffer.allocateDirect(first.size * 4).order(ByteOrder.nativeOrder())
+                        outputDirectBuf = direct
+                        outputFloatView = direct.asFloatBuffer()
+                        outputFloatArray = first
+                    }.onFailure {
+                        reusableOutputDisabled = true
+                    }
+                } else {
+                    reusableOutputDisabled = true
+                }
+                return first
+            }
+        }
         return outputBuffers[0].readFloat()
     }
 
     override fun close() {
         if (closed) return
         closed = true
+        outputDirectBuf = null
+        outputFloatView = null
+        outputFloatArray = null
         closeSafely(compiledModel, inputBuffers, outputBuffers)
     }
 

@@ -35,6 +35,11 @@ object NativeOcrOps {
     /** Reusable scratch buffers per pipeline instance to keep per-frame heap allocations near zero. */
     class ScratchBuffers {
         var rgbaDirectBuf: ByteBuffer? = null
+        internal var segRgbaDirectBuf: ByteBuffer? = null
+        internal var frameRgbaValid: Boolean = false
+        internal var frameRgbaWidth: Int = 0
+        internal var frameRgbaHeight: Int = 0
+        internal var frameRgbaStride: Int = 0
         var argbPixels: IntArray = IntArray(0)
         var dbOutBoxes: IntArray = IntArray(MAX_DB_BOXES * 4)
         var dbVisited: BooleanArray = BooleanArray(0)
@@ -53,6 +58,31 @@ object NativeOcrOps {
             val allocated = ByteBuffer.allocateDirect(minBytes).order(ByteOrder.nativeOrder())
             rgbaDirectBuf = allocated
             return allocated
+        }
+
+        internal fun ensureSegRgbaBuffer(minBytes: Int): ByteBuffer {
+            val cur = segRgbaDirectBuf
+            if (cur != null && cur.capacity() >= minBytes) {
+                cur.clear()
+                return cur
+            }
+            val allocated = ByteBuffer.allocateDirect(minBytes).order(ByteOrder.nativeOrder())
+            segRgbaDirectBuf = allocated
+            return allocated
+        }
+
+        internal fun markFrameRgbaValid(width: Int, height: Int, stride: Int) {
+            frameRgbaValid = true
+            frameRgbaWidth = width
+            frameRgbaHeight = height
+            frameRgbaStride = stride
+        }
+
+        internal fun invalidateFrameRgba() {
+            frameRgbaValid = false
+            frameRgbaWidth = 0
+            frameRgbaHeight = 0
+            frameRgbaStride = 0
         }
 
         fun ensureArgbPixels(minLen: Int): IntArray {
@@ -103,12 +133,14 @@ object NativeOcrOps {
         scratch: ScratchBuffers,
         useNative: Boolean = GakuNative.isLoaded,
     ) {
+        scratch.invalidateFrameRgba()
         if (useNative && GakuNative.isLoaded) {
             val byteCount = bmp.byteCount
             if (byteCount > 0 && bmp.config == Bitmap.Config.ARGB_8888) {
                 val rgbaBuf = scratch.ensureRgbaBuffer(byteCount)
                 bmp.copyPixelsToBuffer(rgbaBuf)
                 rgbaBuf.rewind()
+                scratch.markFrameRgbaValid(bmp.width, bmp.height, bmp.rowBytes)
                 GakuNative.nativeDetPreprocessRgbaToArray(
                     rgbaBuf = rgbaBuf,
                     srcStride = bmp.rowBytes,
@@ -176,6 +208,64 @@ object NativeOcrOps {
     }
 
     /**
+     * Checks whether [scratch.rgbaDirectBuf] currently holds a valid full-frame RGBA snapshot
+     * covering `[srcX, srcY, srcW, srcH]`.
+     */
+    internal fun canUseCachedFrameRoi(
+        srcX: Int,
+        srcY: Int,
+        srcW: Int,
+        srcH: Int,
+        scratch: ScratchBuffers,
+    ): Boolean {
+        val rgbaBuf = scratch.rgbaDirectBuf ?: return false
+        if (!scratch.frameRgbaValid) return false
+        if (srcX < 0 || srcY < 0 || srcW <= 0 || srcH <= 0 ||
+            srcX + srcW > scratch.frameRgbaWidth || srcY + srcH > scratch.frameRgbaHeight) {
+            return false
+        }
+        val neededBytes = (srcY + srcH - 1).toLong() * scratch.frameRgbaStride + (srcX + srcW).toLong() * 4L
+        return neededBytes <= rgbaBuf.capacity().toLong()
+    }
+
+    /**
+     * Zero-copy recognizer preprocess directly from a sub-region `[srcX, srcY, srcW, srcH]` of the
+     * full-frame RGBA direct buffer already populated by [detPreprocessBitmap] in [scratch].
+     * Eliminates per-line `Bitmap.createBitmap` and `copyPixelsToBuffer` completely.
+     */
+    fun recPreprocessFromCachedFrameRgba(
+        srcX: Int,
+        srcY: Int,
+        srcW: Int,
+        srcH: Int,
+        recW: Int,
+        recH: Int,
+        nw: Int,
+        nchw: Boolean,
+        dst: FloatArray,
+        scratch: ScratchBuffers,
+        useNative: Boolean = GakuNative.isLoaded,
+    ): Boolean {
+        if (!useNative || !GakuNative.isLoaded) return false
+        if (!canUseCachedFrameRoi(srcX, srcY, srcW, srcH, scratch)) return false
+        val rgbaBuf = scratch.rgbaDirectBuf ?: return false
+        GakuNative.nativeRecPreprocessRgbaToArray(
+            rgbaBuf = rgbaBuf,
+            srcStride = scratch.frameRgbaStride,
+            srcX = srcX,
+            srcY = srcY,
+            srcW = srcW,
+            srcH = srcH,
+            dstArr = dst,
+            recW = recW,
+            recH = recH,
+            dstValidW = nw,
+            nchw = nchw,
+        )
+        return true
+    }
+
+    /**
      * Recognizer preprocess: resizes [seg] to `[nw, recH]` inside `[recW, recH]` (zero right-padded),
      * converts ARGB/RGBA -> BGR, and normalizes to `[-1, 1]` directly into [dst] with ZERO per-pixel allocations.
      */
@@ -192,7 +282,7 @@ object NativeOcrOps {
         if (useNative && GakuNative.isLoaded) {
             val byteCount = seg.byteCount
             if (byteCount > 0 && seg.config == Bitmap.Config.ARGB_8888) {
-                val rgbaBuf = scratch.ensureRgbaBuffer(byteCount)
+                val rgbaBuf = scratch.ensureSegRgbaBuffer(byteCount)
                 seg.copyPixelsToBuffer(rgbaBuf)
                 rgbaBuf.rewind()
                 GakuNative.nativeRecPreprocessRgbaToArray(

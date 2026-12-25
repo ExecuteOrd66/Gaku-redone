@@ -27,8 +27,8 @@ android {
         applicationId = "app.gaku.reader"
         minSdk = 28
         targetSdk = 36
-        versionCode = 207
-        versionName = "3.0.0-alpha8"
+        versionCode = 208
+        versionName = "3.0.0-alpha9"
 
         if (nativeCmakeFile.exists()) {
             externalNativeBuild {

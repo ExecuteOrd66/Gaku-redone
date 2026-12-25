@@ -242,4 +242,139 @@ class OklabContrastEngineTest {
         val noisyDelta = OklabContrastEngine.getContrastDeltaL(noisyStyle.textColor, noisyStyle.bgColor)
         assertTrue("Noisy style text contrast delta ($noisyDelta) must be >= 0.65", noisyDelta >= 0.65f - 0.01f)
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // 4. Pitch-recolor SRC_OVER compositing, LUT accuracy, and alpha-aware bright-bg contrast
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun srgbToLinearLut_matchesExactLightnessAcrossAllGrayLevels() {
+        for (v in 0..255) {
+            val c = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            val oklab = OklabContrastEngine.srgbToOklab(c)
+            val fastL = OklabContrastEngine.getLightness(c)
+            assertEquals("Fast getLightness must match srgbToOklab.l for gray=$v", oklab.l, fastL, 1e-6f)
+        }
+    }
+
+    @Test
+    fun compositeSrcOverAndAnalyzer_detectsPitchRecolorStrokesAndRaisesStats() {
+        val count = 1600
+        // Dark flat VN textbox backdrop (L ~ 0.27)
+        val bgPixels = IntArray(count) { 0xFF282828.toInt() }
+
+        // 1. Transparent overlay -> no overlay hit, zero variance
+        val emptyOverlay = IntArray(count) { 0x00000000 }
+        val clean = OklabContrastEngine.analyzeCompositedPixels(bgPixels, emptyOverlay)
+        assertFalse("Transparent overlay must not flag hasOverlayPixels", clean.hasOverlayPixels)
+        assertEquals(0.0f, clean.stats.sigma, 0.001f)
+
+        // 2. Sub-threshold alpha (23 < 24) -> still no overlay hit
+        val faintOverlay = IntArray(count) { idx -> if (idx == 17) 0x17FF5A43 else 0 }
+        val faint = OklabContrastEngine.analyzeCompositedPixels(bgPixels, faintOverlay)
+        assertFalse("Alpha below 24 must not flag hasOverlayPixels", faint.hasOverlayPixels)
+
+        // 3. Single thin pitch-recolored stroke pixel (alpha = 24) at a non-strided index -> detected!
+        val thinStrokeOverlay = IntArray(count) { idx -> if (idx == 17) 0x18FF5A43 else 0 }
+        val thinHit = OklabContrastEngine.analyzeCompositedPixels(bgPixels, thinStrokeOverlay)
+        assertTrue("Even a single pitch-recolored pixel with alpha >= 24 must be detected", thinHit.hasOverlayPixels)
+
+        // 4. Realistic 2D pitch-recolored kanji strokes (40x40 pill overlapping Line 1 kanji bottom)
+        val recolorOverlay = IntArray(count) { idx ->
+            val x = idx % 40
+            val y = idx / 40
+            when {
+                y < 14 && (x in 4..10 || x in 20..26 || y in 8..11) -> 0xE8FFA199.toInt() // Atamadaka kanji stroke
+                y < 14 && x in 30..36 -> 0xF029E3FF.toInt() // Heiban kanji stroke
+                else -> 0x00000000
+            }
+        }
+        val composited = OklabContrastEngine.analyzeCompositedPixels(bgPixels, recolorOverlay)
+        assertTrue("Recolored strokes must flag hasOverlayPixels", composited.hasOverlayPixels)
+        assertTrue(
+            "Composited meanL (${composited.stats.meanL}) must increase above raw backdrop (${clean.stats.meanL})",
+            composited.stats.meanL > clean.stats.meanL + 0.08f,
+        )
+        assertTrue(
+            "Composited sigma (${composited.stats.sigma}) must capture stroke contrast variance",
+            composited.stats.sigma > OklabContrastEngine.COMPLEXITY_SIGMA_THRESHOLD,
+        )
+
+        // 5. Mismatched dimensions fallback (analyzeCompositedRegions)
+        val scaled = OklabContrastEngine.analyzeCompositedRegions(
+            bgPixels = bgPixels,
+            bgW = 40,
+            bgH = 40,
+            overlayPixels = IntArray(20 * 20) { if (it % 2 == 0) 0xE029E3FF.toInt() else 0 },
+            ovW = 20,
+            ovH = 20,
+        )
+        assertTrue(scaled.hasOverlayPixels)
+        assertTrue(scaled.stats.meanL > clean.stats.meanL + 0.10f)
+    }
+
+    @Test
+    fun computePillStyle_enforcesTrueAlphaCompositedContrastAcrossBrightBackgroundsAndAllPatterns() {
+        val patterns = listOf(
+            Hatsuon.Pattern.ATAMADAKA to RubyAligner.pitchColor(Hatsuon.Pattern.ATAMADAKA, dark = true),
+            Hatsuon.Pattern.NAKADAKA to RubyAligner.pitchColor(Hatsuon.Pattern.NAKADAKA, dark = true),
+            Hatsuon.Pattern.ODAKA to RubyAligner.pitchColor(Hatsuon.Pattern.ODAKA, dark = true),
+            Hatsuon.Pattern.HEIBAN to RubyAligner.pitchColor(Hatsuon.Pattern.HEIBAN, dark = true),
+            Hatsuon.Pattern.UNKNOWN to 0,
+        )
+        val meanLevels = floatArrayOf(0.0f, 0.20f, 0.50f, 0.70f, 0.85f, 1.0f)
+
+        for (meanL in meanLevels) {
+            val stats = OklabContrastEngine.BackgroundStats(meanL = meanL, sigma = 0.0f)
+            for ((pattern, rawColor) in patterns) {
+                val style = OklabContrastEngine.computePillStyle(
+                    stats = stats,
+                    pitchColor = rawColor,
+                    pitchPattern = pattern,
+                    dark = true,
+                    density = 2f,
+                )
+                val compositedBg = OklabContrastEngine.compositePillOverMeanLightness(style.bgColor, meanL)
+                val realDeltaL = OklabContrastEngine.getContrastDeltaL(style.textColor, compositedBg)
+                assertTrue(
+                    "True on-screen composited delta L ($realDeltaL) must be >= 0.65 for pattern=$pattern over meanL=$meanL",
+                    realDeltaL >= OklabContrastEngine.MIN_CONTRAST_DELTA_L - 0.005f,
+                )
+                val baseDeltaL = OklabContrastEngine.getContrastDeltaL(style.textColor, style.bgColor)
+                assertTrue(
+                    "Base pill delta L ($baseDeltaL) must also be >= 0.65 for pattern=$pattern over meanL=$meanL",
+                    baseDeltaL >= OklabContrastEngine.MIN_CONTRAST_DELTA_L - 0.005f,
+                )
+            }
+        }
+
+        // Bright white background boosts dark-pill opacity smoothly up to MAX_PILL_OPACITY (~250)
+        val brightWhiteStyle = OklabContrastEngine.computePillStyle(
+            stats = OklabContrastEngine.BackgroundStats(meanL = 1.0f, sigma = 0.0f),
+            pitchColor = RubyAligner.pitchColor(Hatsuon.Pattern.ATAMADAKA, dark = true),
+            pitchPattern = Hatsuon.Pattern.ATAMADAKA,
+            dark = true,
+            density = 2f,
+        )
+        val whiteAlpha = (brightWhiteStyle.bgColor ushr 24) and 0xFF
+        assertTrue("Bright white background must boost pill alpha ($whiteAlpha) to >= 249", whiteAlpha >= 249)
+
+        // Elevated complexity (e.g. pitch-recolor / adjacent-line overlap) forces near-opaque pill, 0xE6 border, and halo
+        val overlapStats = OklabContrastEngine.BackgroundStats(
+            meanL = 0.72f,
+            sigma = OklabContrastEngine.COMPLEXITY_SIGMA_THRESHOLD,
+        )
+        val overlapStyle = OklabContrastEngine.computePillStyle(
+            stats = overlapStats,
+            pitchColor = RubyAligner.pitchColor(Hatsuon.Pattern.HEIBAN, dark = true),
+            pitchPattern = Hatsuon.Pattern.HEIBAN,
+            dark = true,
+            density = 3f,
+        )
+        assertTrue("Overlap pill alpha must be >= 249", ((overlapStyle.bgColor ushr 24) and 0xFF) >= 249)
+        assertEquals("Overlap border alpha must be 0xE6", 0xE6, (overlapStyle.borderColor ushr 24) and 0xFF)
+        assertEquals("Overlap border width must be 1.5 * density", 4.5f, overlapStyle.borderWidth, 0.001f)
+        assertTrue("Overlap style must activate text halo", overlapStyle.hasHalo)
+        assertEquals("Overlap halo radius must be 2.0 * density", 6.0f, overlapStyle.haloRadius, 0.001f)
+    }
 }

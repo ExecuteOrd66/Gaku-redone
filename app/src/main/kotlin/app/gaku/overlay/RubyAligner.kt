@@ -393,50 +393,103 @@ object RubyAligner {
     }
 
     /**
-     * Calculates the safe vertical position for horizontal ruby.
-     * GUARANTEE: The returned top is strictly <= bottom - minMargin and safeTop never exceeds bottom!
+     * Calculates the safe vertical position `(top, bottom)` for horizontal ruby above [targetTop].
+     *
+     * GUARANTEES:
+     * - Never squashes the pill shorter than [pillH] (`bottom - top == max(pillH, minMargin)`).
+     * - Never produces an inverted rectangle (`top <= bottom - minMargin`).
+     * - Keeps `bottom = targetTop - minMargin` so ruby does not cover the active target kanji;
+     *   in tight multi-line layouts where `constraint.lineAboveBottom` is closer than [pillH],
+     *   preserves the full-height pill backing so it cleanly masks the overlapped edge of the
+     *   inactive line above instead of collapsing into a sliver.
+     * - When [minTop] is finite and `top < minTop` (e.g. top edge of the capture canvas), shifts
+     *   the full-height pill down to [minTop] so it is never silently clipped off-canvas.
      */
     fun clampHorizontalRubyTop(
         targetTop: Float,
         pillH: Float,
         constraint: SpacingConstraint,
         minMargin: Float = 1.2f,
+        minTop: Float = Float.NEGATIVE_INFINITY,
     ): Pair<Float, Float> {
-        val bottom = targetTop - minMargin
-        val maxTop = bottom - minMargin
-        var top = bottom - pillH
-        if (constraint.hasLineAbove) {
-            val safeTop = minOf(constraint.lineAboveBottom + minMargin, maxTop)
-            if (top < safeTop) {
-                // If space is tight, keep top >= safeTop, but safeTop must never exceed bottom!
-                top = safeTop
-            }
+        val safeMargin = minMargin.coerceAtLeast(0f)
+        val safePillH = maxOf(pillH, safeMargin)
+        var bottom = targetTop - safeMargin
+        var top = bottom - safePillH
+        if (minTop.isFinite() && top < minTop) {
+            top = minTop
+            bottom = top + safePillH
         }
-        top = top.coerceAtMost(maxTop)
         return top to bottom
     }
 
     /**
-     * Calculates the safe horizontal position for vertical ruby (tategaki).
-     * GUARANTEE: The returned left is strictly >= targetRight + minMargin so ruby NEVER covers kanji!
+     * Calculates the safe horizontal position `(left, right)` for vertical ruby (tategaki) to the
+     * right of [targetRight].
+     *
+     * GUARANTEES:
+     * - Never squashes the pill narrower than [pillW] (`right - left == max(pillW, minMargin)`).
+     * - Never produces an inverted rectangle (`right >= left + minMargin`).
+     * - Keeps `left = targetRight + minMargin` so ruby does not cover the active target kanji;
+     *   in tight multi-column layouts where `constraint.lineRightLeft` is closer than [pillW],
+     *   preserves the full-width pill backing so it cleanly masks the overlapped edge of the
+     *   adjacent column instead of collapsing into a sliver.
+     * - When [maxRight] is finite and `right > maxRight` (e.g. right edge of the capture canvas),
+     *   shifts the full-width pill left to [maxRight] so it is never silently clipped off-canvas.
      */
     fun clampVerticalRubyLeft(
         targetRight: Float,
         pillW: Float,
         constraint: SpacingConstraint,
         minMargin: Float = 1.2f,
+        maxRight: Float = Float.POSITIVE_INFINITY,
     ): Pair<Float, Float> {
-        val left = targetRight + minMargin
-        val minRight = left + minMargin
-        var right = left + pillW
-        if (constraint.hasLineRight) {
-            val safeRight = maxOf(constraint.lineRightLeft - minMargin, minRight)
-            if (right > safeRight) {
-                right = safeRight
-            }
+        val safeMargin = minMargin.coerceAtLeast(0f)
+        val safePillW = maxOf(pillW, safeMargin)
+        var left = targetRight + safeMargin
+        var right = left + safePillW
+        if (maxRight.isFinite() && right > maxRight) {
+            left = (maxRight - safePillW).coerceAtLeast(0f)
+            right = left + safePillW
         }
-        right = right.coerceAtLeast(minRight)
         return left to right
+    }
+
+    /**
+     * Attempts to fit a ruby pill of thickness [basePillThickness] (height for horizontal, width for
+     * vertical) inside [availableSpace] by modestly compacting [baseTextSize] down to
+     * `min(baseTextSize, max(minReadableTextSize, baseTextSize * compactRatio))`.
+     *
+     * When [keepCompactedIfStillOverflowing] is `false` (adjacent line/column constraint): returns
+     * [baseTextSize] unchanged if even the readable floor cannot fit inside [availableSpace], so
+     * active-line furigana keeps a full-size solid pill cleanly masking the overlapped adjacent line.
+     *
+     * When [keepCompactedIfStillOverflowing] is `true` (canvas edge guard with no adjacent line):
+     * keeps the readable floor size if even the floor exceeds [availableSpace], minimizing overlap
+     * when the pill is shifted back inside canvas bounds.
+     */
+    inline fun resolveCompactTextSize(
+        baseTextSize: Float,
+        basePillThickness: Float,
+        padTotal: Float,
+        availableSpace: Float,
+        minReadableTextSize: Float,
+        compactRatio: Float = 0.72f,
+        keepCompactedIfStillOverflowing: Boolean = false,
+        measurePillThickness: (Float) -> Float,
+    ): Float {
+        if (availableSpace >= basePillThickness) return baseTextSize
+        val compactFloor = minOf(baseTextSize, maxOf(minReadableTextSize, baseTextSize * compactRatio))
+        if (compactFloor >= baseTextSize - 0.1f) return baseTextSize
+
+        val minThickness = measurePillThickness(compactFloor)
+        if (minThickness <= availableSpace) {
+            val baseContent = (basePillThickness - padTotal).coerceAtLeast(1f)
+            val availContent = (availableSpace - padTotal).coerceAtLeast(0f)
+            val candidate = (baseTextSize * (availContent / baseContent)).coerceIn(compactFloor, baseTextSize)
+            return if (measurePillThickness(candidate) <= availableSpace) candidate else compactFloor
+        }
+        return if (keepCompactedIfStillOverflowing) compactFloor else baseTextSize
     }
 
     /**

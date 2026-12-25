@@ -89,10 +89,14 @@ class GakuApp : Application() {
     }
 
     /** Parses with the configured backend; remote failures fall back to the offline parser with an error note. */
-    suspend fun parse(text: String): ParsedText {
+    suspend fun parse(text: String, enrichImported: Boolean = true): ParsedText {
         val result = parseBackend(text)
-        return runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { imported.enrich(result, settings.definitionLanguage) } }.getOrDefault(result)
+        if (!enrichImported) return result
+        return enrichImported(result)
     }
+
+    suspend fun enrichImported(parsed: ParsedText): ParsedText =
+        runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { imported.enrich(parsed, settings.definitionLanguage) } }.getOrDefault(parsed)
 
     private suspend fun parseBackend(text: String): ParsedText {
         val p = parser()
