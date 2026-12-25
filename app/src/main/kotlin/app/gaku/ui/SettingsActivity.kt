@@ -805,11 +805,19 @@ class SettingsActivity : BaseActivity() {
                 } catch (e: Exception) {
                     progressDialog.dismiss()
                     if (!isAdded) return@launch
-                    AlertDialog.Builder(requireContext())
+                    val errorDialog = AlertDialog.Builder(requireContext())
                         .setTitle("Update Failed")
                         .setMessage("Failed to download or apply update:\n${e.message}")
-                        .setPositiveButton("OK", null)
-                        .show()
+                    if (useDelta && result.targetApkAsset != null) {
+                        errorDialog
+                            .setPositiveButton("Download Full APK (${formatMb(result.targetApkAsset.sizeBytes)})") { _, _ ->
+                                startUpdateDownload(result, useDelta = false)
+                            }
+                            .setNegativeButton("Cancel", null)
+                    } else {
+                        errorDialog.setPositiveButton("OK", null)
+                    }
+                    errorDialog.show()
                 }
             }
         }

@@ -660,4 +660,386 @@ class UpdateManagerTest {
         assertEquals(hop2Ver, result.patchChain[1].toVersion)
         assertEquals(2300000L, result.deltaPatchAsset?.sizeBytes)
     }
+
+    @Test
+    fun testCheckForUpdatesRejectsDeltaWhenBaseSha256MismatchesManifestFromSha256() = kotlinx.coroutines.runBlocking {
+        val currentVer = app.gaku.BuildConfig.VERSION_NAME
+        val flavor = app.gaku.BuildConfig.FLAVOR
+        val installedSha = updateManager.getInstalledApkSha256()
+        val releaseBaseSha = "ce8c567e0e1f111122223333444455556666777788889999aaaabbbbccccdddd"
+        val targetVer = "9.1.0-alpha1"
+        val hop1Ver = "9.0.5-alpha1"
+
+        val releasesJson = """
+        [
+          {
+            "tag_name": "v$targetVer",
+            "name": "Gaku v$targetVer",
+            "prerelease": true,
+            "draft": false,
+            "body": "Target release",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v$targetVer",
+            "assets": [
+              {
+                "name": "update-manifest.json",
+                "browser_download_url": "https://example.com/update-manifest.json",
+                "size": 1024,
+                "content_type": "application/json"
+              },
+              {
+                "name": "Gaku-v$targetVer-universal.apk",
+                "browser_download_url": "https://example.com/Gaku-v$targetVer-universal.apk",
+                "size": 90000000,
+                "content_type": "application/vnd.android.package-archive"
+              },
+              {
+                "name": "Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                "browser_download_url": "https://example.com/Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                "size": 680000,
+                "content_type": "application/octet-stream"
+              },
+              {
+                "name": "Gaku-v$targetVer-from-v$hop1Ver-universal.patch",
+                "browser_download_url": "https://example.com/Gaku-v$targetVer-from-v$hop1Ver-universal.patch",
+                "size": 650000,
+                "content_type": "application/octet-stream"
+              }
+            ]
+          },
+          {
+            "tag_name": "v$hop1Ver",
+            "name": "Gaku v$hop1Ver",
+            "prerelease": true,
+            "draft": false,
+            "body": "Intermediate release",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v$hop1Ver",
+            "assets": [
+              {
+                "name": "Gaku-v$hop1Ver-universal.apk",
+                "browser_download_url": "https://example.com/Gaku-v$hop1Ver-universal.apk",
+                "size": 89000000,
+                "content_type": "application/vnd.android.package-archive"
+              },
+              {
+                "name": "Gaku-v$hop1Ver-from-v$currentVer-universal.patch",
+                "browser_download_url": "https://example.com/Gaku-v$hop1Ver-from-v$currentVer-universal.patch",
+                "size": 620000,
+                "content_type": "application/octet-stream"
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+        val manifestJson = """
+        {
+          "versionName": "$targetVer",
+          "versionCode": 91001,
+          "packages": [
+            {
+              "flavor": "$flavor",
+              "abi": "universal",
+              "apkName": "Gaku-v$targetVer-universal.apk",
+              "apkUrl": "https://example.com/Gaku-v$targetVer-universal.apk",
+              "apkSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "apkSizeBytes": 90000000,
+              "patches": [
+                {
+                  "fromVersion": "$currentVer",
+                  "fromSha256": "$releaseBaseSha",
+                  "patchName": "Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                  "patchUrl": "https://example.com/Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                  "patchSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "patchSizeBytes": 680000
+                }
+              ]
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = when {
+                request.path?.contains("update-manifest.json") == true -> MockResponse().setResponseCode(200).setBody(manifestJson)
+                else -> MockResponse().setResponseCode(200).setBody(releasesJson)
+            }
+        }
+
+        val interceptingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val newUrl = original.url.newBuilder()
+                    .scheme("http")
+                    .host(mockServer.hostName)
+                    .port(mockServer.port)
+                    .build()
+                chain.proceed(original.newBuilder().url(newUrl).build())
+            }
+            .build()
+
+        val customUpdateManager = UpdateManager(context = dummyContext, httpClient = interceptingClient)
+        val result = customUpdateManager.checkForUpdates(includePrereleases = true)
+
+        assertTrue("Update should be available", result.isUpdateAvailable)
+        assertFalse("Delta must be rejected when baseSha256 mismatches manifest fromSha256", result.canUseDelta)
+        assertNull("deltaPatchAsset must be null on base checksum mismatch", result.deltaPatchAsset)
+        assertTrue("patchChain must stay empty (no filename or multi-hop fallback)", result.patchChain.isEmpty())
+        assertEquals("Gaku-v$targetVer-universal.apk", result.targetApkAsset?.name)
+        val reason = result.fallbackReason
+        assertNotNull("fallbackReason should explain checksum mismatch", reason)
+        assertTrue(reason!!.contains(installedSha.take(8)))
+        assertTrue(reason.contains(releaseBaseSha.take(8)))
+        assertTrue(reason.contains("full APK download required"))
+    }
+
+    @Test
+    fun testCheckForUpdatesMatchesExactBaseSha256PackageOverPrimaryAbi() = kotlinx.coroutines.runBlocking {
+        val currentVer = app.gaku.BuildConfig.VERSION_NAME
+        val flavor = app.gaku.BuildConfig.FLAVOR
+        val installedSha = updateManager.getInstalledApkSha256()
+        val targetVer = "9.2.0-alpha1"
+
+        // On host JVM, Build.SUPPORTED_ABIS is null so primaryAbi resolves to "universal".
+        // Put a mismatched "universal" package FIRST and an exact-hash-matching "arm64-v8a" package SECOND
+        // (uppercase hash to verify case-insensitive matching).
+        val releasesJson = """
+        [
+          {
+            "tag_name": "v$targetVer",
+            "name": "Gaku v$targetVer",
+            "prerelease": true,
+            "draft": false,
+            "body": "Exact baseSha256 package match test",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v$targetVer",
+            "assets": [
+              {
+                "name": "update-manifest.json",
+                "browser_download_url": "https://example.com/update-manifest.json",
+                "size": 2048,
+                "content_type": "application/json"
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+        val manifestJson = """
+        {
+          "versionName": "$targetVer",
+          "versionCode": 92001,
+          "packages": [
+            {
+              "flavor": "$flavor",
+              "abi": "universal",
+              "apkName": "Gaku-v$targetVer-universal.apk",
+              "apkUrl": "https://example.com/Gaku-v$targetVer-universal.apk",
+              "apkSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "apkSizeBytes": 90000000,
+              "patches": [
+                {
+                  "fromVersion": "$currentVer",
+                  "fromSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+                  "patchName": "Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                  "patchUrl": "https://example.com/Gaku-v$targetVer-from-v$currentVer-universal.patch",
+                  "patchSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "patchSizeBytes": 700000
+                }
+              ]
+            },
+            {
+              "flavor": "$flavor",
+              "abi": "arm64-v8a",
+              "apkName": "Gaku-v$targetVer-arm64-v8a.apk",
+              "apkUrl": "https://example.com/Gaku-v$targetVer-arm64-v8a.apk",
+              "apkSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "apkSizeBytes": 63500000,
+              "patches": [
+                {
+                  "fromVersion": "$currentVer",
+                  "fromSha256": "${installedSha.uppercase()}",
+                  "patchName": "Gaku-v$targetVer-from-v$currentVer-arm64-v8a.patch",
+                  "patchUrl": "https://example.com/Gaku-v$targetVer-from-v$currentVer-arm64-v8a.patch",
+                  "patchSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                  "patchSizeBytes": 674000
+                }
+              ]
+            }
+          ]
+        }
+        """.trimIndent()
+
+        mockServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = when {
+                request.path?.contains("update-manifest.json") == true -> MockResponse().setResponseCode(200).setBody(manifestJson)
+                else -> MockResponse().setResponseCode(200).setBody(releasesJson)
+            }
+        }
+
+        val interceptingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val newUrl = original.url.newBuilder()
+                    .scheme("http")
+                    .host(mockServer.hostName)
+                    .port(mockServer.port)
+                    .build()
+                chain.proceed(original.newBuilder().url(newUrl).build())
+            }
+            .build()
+
+        val customUpdateManager = UpdateManager(context = dummyContext, httpClient = interceptingClient)
+        val result = customUpdateManager.checkForUpdates(includePrereleases = true)
+
+        assertTrue("Update should be available", result.isUpdateAvailable)
+        assertTrue("Exact baseSha256 package should enable delta over primaryAbi mismatch", result.canUseDelta)
+        assertEquals("Gaku-v$targetVer-arm64-v8a.apk", result.targetApkAsset?.name)
+        assertEquals("Gaku-v$targetVer-from-v$currentVer-arm64-v8a.patch", result.deltaPatchAsset?.name)
+        assertEquals("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", result.targetApkSha256)
+        assertEquals("dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", result.patchSha256)
+        assertEquals(1, result.patchChain.size)
+        assertNull("fallbackReason should be null on exact checksum match", result.fallbackReason)
+    }
+
+    @Test
+    fun testMultiHopChainSkipsMismatchedBaseSha256FirstHop() {
+        val ciAlpha5Sha = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        val localAlpha5Sha = "deadbeef0000111122223333444455556666777788889999aaaabbbbccccdddd"
+        val alpha6Sha = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+        val alpha7Sha = "cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333"
+
+        val manifest6 = UpdateManifest(
+            versionName = "3.0.0-alpha6",
+            versionCode = 2060,
+            packages = listOf(
+                ManifestPackage(
+                    flavor = "standard",
+                    abi = "arm64-v8a",
+                    apkName = "Gaku-v3.0.0-alpha6-arm64-v8a.apk",
+                    apkUrl = "https://example.com/a6.apk",
+                    apkSha256 = alpha6Sha,
+                    apkSizeBytes = 63_000_000L,
+                    patches = listOf(
+                        ManifestPatch(
+                            fromVersion = "3.0.0-alpha5",
+                            fromSha256 = ciAlpha5Sha,
+                            patchName = "Gaku-v3.0.0-alpha6-from-3.0.0-alpha5-arm64-v8a.patch",
+                            patchUrl = "https://example.com/p5to6.patch",
+                            patchSha256 = "p56sha",
+                            patchSizeBytes = 500_000L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val manifest7 = UpdateManifest(
+            versionName = "3.0.0-alpha7",
+            versionCode = 2070,
+            packages = listOf(
+                ManifestPackage(
+                    flavor = "standard",
+                    abi = "arm64-v8a",
+                    apkName = "Gaku-v3.0.0-alpha7-arm64-v8a.apk",
+                    apkUrl = "https://example.com/a7.apk",
+                    apkSha256 = alpha7Sha,
+                    apkSizeBytes = 63_500_000L,
+                    patches = listOf(
+                        ManifestPatch(
+                            fromVersion = "3.0.0-alpha6",
+                            fromSha256 = alpha6Sha,
+                            patchName = "Gaku-v3.0.0-alpha7-from-3.0.0-alpha6-arm64-v8a.patch",
+                            patchUrl = "https://example.com/p6to7.patch",
+                            patchSha256 = "p67sha",
+                            patchSizeBytes = 520_000L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        // Include matching release assets too so we also verify rejected manifest first hops are not resurrected by filename
+        val rel6 = ReleaseInfo(
+            tagName = "v3.0.0-alpha6",
+            versionName = "3.0.0-alpha6",
+            versionCode = 2060,
+            title = "Alpha 6",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha6-arm64-v8a.apk", "https://example.com/a6.apk", 63_000_000L),
+                ReleaseAsset("Gaku-v3.0.0-alpha6-from-3.0.0-alpha5-arm64-v8a.patch", "https://example.com/p5to6.patch", 500_000L),
+            ),
+        )
+        val rel7 = ReleaseInfo(
+            tagName = "v3.0.0-alpha7",
+            versionName = "3.0.0-alpha7",
+            versionCode = 2070,
+            title = "Alpha 7",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha7-arm64-v8a.apk", "https://example.com/a7.apk", 63_500_000L),
+                ReleaseAsset("Gaku-v3.0.0-alpha7-from-3.0.0-alpha6-arm64-v8a.patch", "https://example.com/p6to7.patch", 520_000L),
+            ),
+        )
+
+        // 1. Mismatched baseSha256 must reject the first hop and return null
+        val rejectedChain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha5",
+            targetVersion = "3.0.0-alpha7",
+            releases = listOf(rel7, rel6),
+            manifests = listOf(manifest7, manifest6),
+            flavor = "standard",
+            abi = "arm64-v8a",
+            baseSha256 = localAlpha5Sha,
+        )
+        assertNull("Multi-hop chain must skip first hop with mismatched fromSha256", rejectedChain)
+
+        // 2. Matching baseSha256 (case-insensitive) resolves the full 2-hop chain without rejecting hop 2
+        val validChain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha5",
+            targetVersion = "3.0.0-alpha7",
+            releases = listOf(rel7, rel6),
+            manifests = listOf(manifest7, manifest6),
+            flavor = "standard",
+            abi = "arm64-v8a",
+            baseSha256 = ciAlpha5Sha.uppercase(),
+        )
+        assertNotNull("Matching baseSha256 must resolve 2-hop chain", validChain)
+        assertEquals(2, validChain!!.size)
+        assertEquals("3.0.0-alpha5", validChain[0].fromVersion)
+        assertEquals("3.0.0-alpha6", validChain[0].toVersion)
+        assertEquals("3.0.0-alpha6", validChain[1].fromVersion)
+        assertEquals("3.0.0-alpha7", validChain[1].toVersion)
+
+        // 3. When manifest offers both a smaller mismatched first hop and a larger matching first hop, pick the matching one
+        val manifest6WithBoth = manifest6.copy(
+            packages = listOf(
+                manifest6.packages[0].copy(
+                    patches = listOf(
+                        manifest6.packages[0].patches[0],
+                        ManifestPatch(
+                            fromVersion = "3.0.0-alpha5",
+                            fromSha256 = localAlpha5Sha,
+                            patchName = "Gaku-v3.0.0-alpha6-from-3.0.0-alpha5-local-arm64-v8a.patch",
+                            patchUrl = "https://example.com/p5to6-local.patch",
+                            patchSha256 = "p56localsha",
+                            patchSizeBytes = 900_000L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val matchedAltChain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha5",
+            targetVersion = "3.0.0-alpha7",
+            releases = listOf(rel7, rel6),
+            manifests = listOf(manifest7, manifest6WithBoth),
+            flavor = "standard",
+            abi = "arm64-v8a",
+            baseSha256 = localAlpha5Sha,
+        )
+        assertNotNull("Should select matching first-hop patch when an alternative exists", matchedAltChain)
+        assertEquals(2, matchedAltChain!!.size)
+        assertEquals("Gaku-v3.0.0-alpha6-from-3.0.0-alpha5-local-arm64-v8a.patch", matchedAltChain[0].patchAsset.name)
+    }
 }

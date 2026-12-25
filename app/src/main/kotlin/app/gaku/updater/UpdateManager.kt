@@ -177,12 +177,22 @@ class UpdateManager(
         var patchSha256: String? = null
         var fallbackReason: String? = null
         var patchChain: List<PatchStep> = emptyList()
+        var baseHashMismatch = false
 
         if (manifest != null) {
-            val pkg = manifest.packages.find {
-                it.flavor.equals(flavor, ignoreCase = true) &&
-                    (it.abi.equals(primaryAbi, ignoreCase = true) || it.abi.equals("universal", ignoreCase = true))
-            }
+            val flavorPackages = manifest.packages.filter { it.flavor.equals(flavor, ignoreCase = true) }
+            val exactHashMatchPkg = if (baseSha256.isNotBlank()) {
+                flavorPackages.find { candidate ->
+                    candidate.patches.any {
+                        it.fromSha256.isNotBlank() && it.fromSha256.equals(baseSha256, ignoreCase = true)
+                    }
+                }
+            } else null
+
+            val pkg = exactHashMatchPkg
+                ?: flavorPackages.find { it.abi.equals(primaryAbi, ignoreCase = true) }
+                ?: flavorPackages.find { it.abi.equals("universal", ignoreCase = true) }
+
             if (pkg != null) {
                 targetApkAsset = ReleaseAsset(
                     name = pkg.apkName,
@@ -192,29 +202,50 @@ class UpdateManager(
                 )
                 targetApkSha256 = pkg.apkSha256
 
-                // Check for direct delta patch from current version / base hash
-                val patch = pkg.patches.find {
-                    it.fromSha256.equals(baseSha256, ignoreCase = true) ||
+                // Check for direct delta patch:
+                // 1) Prefer exact non-blank base APK SHA-256 match
+                val exactHashPatch = if (baseSha256.isNotBlank()) {
+                    pkg.patches.find {
+                        it.fromSha256.isNotBlank() && it.fromSha256.equals(baseSha256, ignoreCase = true)
+                    }
+                } else null
+
+                // 2) Otherwise inspect patches matching currentVersionName
+                val versionPatches = if (exactHashPatch == null) {
+                    pkg.patches.filter {
                         it.fromVersion.equals(currentVersionName, ignoreCase = true) ||
-                        normalizeVersion(it.fromVersion).equals(normalizeVersion(currentVersionName), ignoreCase = true)
-                }
-                if (patch != null) {
+                            normalizeVersion(it.fromVersion).equals(normalizeVersion(currentVersionName), ignoreCase = true)
+                    }
+                } else emptyList()
+
+                // Only accept a version-only match when manifest declares no fromSha256
+                val selectedPatch = exactHashPatch ?: versionPatches.find { it.fromSha256.isBlank() }
+
+                if (selectedPatch != null) {
                     deltaPatchAsset = ReleaseAsset(
-                        name = patch.patchName,
-                        downloadUrl = patch.patchUrl,
-                        sizeBytes = patch.patchSizeBytes,
+                        name = selectedPatch.patchName,
+                        downloadUrl = selectedPatch.patchUrl,
+                        sizeBytes = selectedPatch.patchSizeBytes,
                         contentType = "application/octet-stream",
                     )
-                    patchSha256 = patch.patchSha256
+                    patchSha256 = selectedPatch.patchSha256
                     patchChain = listOf(
                         PatchStep(
-                            fromVersion = patch.fromVersion,
+                            fromVersion = selectedPatch.fromVersion,
                             toVersion = manifest.versionName,
                             patchAsset = deltaPatchAsset,
-                            patchSha256 = patch.patchSha256,
+                            patchSha256 = selectedPatch.patchSha256,
                             expectedTargetSha256 = pkg.apkSha256,
                         )
                     )
+                } else {
+                    val mismatchedPatch = versionPatches.firstOrNull {
+                        it.fromSha256.isNotBlank() && !it.fromSha256.equals(baseSha256, ignoreCase = true)
+                    }
+                    if (mismatchedPatch != null) {
+                        baseHashMismatch = true
+                        fallbackReason = "Installed APK checksum (${baseSha256.take(8)}) differs from release base (${mismatchedPatch.fromSha256.take(8)}); full APK download required."
+                    }
                 }
             }
         }
@@ -227,7 +258,7 @@ class UpdateManager(
             }
         }
 
-        if (deltaPatchAsset == null) {
+        if (deltaPatchAsset == null && !baseHashMismatch) {
             val directPatch = findMatchingPatchAsset(release.assets, flavor, primaryAbi, currentVersionName)
             if (directPatch != null) {
                 deltaPatchAsset = directPatch
@@ -245,7 +276,7 @@ class UpdateManager(
         }
 
         // 4. Resolve multi-hop patch chain if direct single-hop patch was not found
-        if (patchChain.isEmpty()) {
+        if (patchChain.isEmpty() && !baseHashMismatch) {
             val manifestsList = listOfNotNull(manifest)
             val resolvedChain = resolveMultiHopPatchChain(
                 startVersion = currentVersionName,
@@ -255,6 +286,7 @@ class UpdateManager(
                 flavor = flavor,
                 abi = primaryAbi,
                 sha256Map = sha256Map,
+                baseSha256 = baseSha256,
             )
             if (!resolvedChain.isNullOrEmpty()) {
                 patchChain = resolvedChain
@@ -907,6 +939,8 @@ class UpdateManager(
      * @param flavor App flavor ("standard" or "huawei").
      * @param abi Device ABI architecture (e.g. "arm64-v8a", "universal").
      * @param sha256Map Map of asset filenames to SHA-256 hashes.
+     * @param baseSha256 Optional SHA-256 checksum of the installed base APK; if provided, first-hop
+     *   manifest edges whose non-blank `fromSha256` disagrees with this checksum are skipped.
      * @return Ordered list of [PatchStep]s from start to target, or null if no valid path exists.
      */
     fun resolveMultiHopPatchChain(
@@ -917,6 +951,7 @@ class UpdateManager(
         flavor: String = BuildConfig.FLAVOR,
         abi: String = getDevicePrimaryAbi(),
         sha256Map: Map<String, String> = emptyMap(),
+        baseSha256: String? = null,
     ): List<PatchStep>? {
         val start = normalizeVersion(startVersion)
         val target = normalizeVersion(targetVersion)
@@ -926,18 +961,36 @@ class UpdateManager(
 
         val isHuawei = flavor.equals("huawei", ignoreCase = true)
         val edges = mutableListOf<PatchEdge>()
+        val normalizedBaseSha = baseSha256?.trim()?.takeIf { it.isNotEmpty() }
+        val rejectedFirstHopPatchNames = mutableSetOf<String>()
 
         // 1. Extract edges from manifests
         for (manifest in manifests) {
             val toVer = normalizeVersion(manifest.versionName)
             for (pkg in manifest.packages) {
                 val flavorMatch = pkg.flavor.equals(flavor, ignoreCase = true)
-                val abiMatch = pkg.abi.equals(abi, ignoreCase = true) || pkg.abi.equals("universal", ignoreCase = true)
+                val exactHashFirstHop = normalizedBaseSha != null && pkg.patches.any {
+                    normalizeVersion(it.fromVersion).equals(start, ignoreCase = true) &&
+                        it.fromSha256.isNotBlank() &&
+                        it.fromSha256.equals(normalizedBaseSha, ignoreCase = true)
+                }
+                val abiMatch = exactHashFirstHop || pkg.abi.equals(abi, ignoreCase = true) || pkg.abi.equals("universal", ignoreCase = true)
                 if (!flavorMatch || !abiMatch) continue
 
                 for (patch in pkg.patches) {
                     val fromVer = normalizeVersion(patch.fromVersion)
                     if (fromVer.isBlank() || toVer.isBlank() || fromVer.equals(toVer, ignoreCase = true)) continue
+
+                    // On the first hop from the installed version, skip manifest patches whose
+                    // declared base checksum does not match the installed base APK.
+                    if (fromVer.equals(start, ignoreCase = true) &&
+                        normalizedBaseSha != null &&
+                        patch.fromSha256.isNotBlank() &&
+                        !patch.fromSha256.equals(normalizedBaseSha, ignoreCase = true)
+                    ) {
+                        rejectedFirstHopPatchNames.add(patch.patchName.lowercase(Locale.US))
+                        continue
+                    }
 
                     val asset = ReleaseAsset(
                         name = patch.patchName,
@@ -972,6 +1025,7 @@ class UpdateManager(
                 val fromVerRaw = extractFromVersionFromPatchName(asset.name) ?: continue
                 val fromVer = normalizeVersion(fromVerRaw)
                 if (fromVer.isBlank() || toVer.isBlank() || fromVer.equals(toVer, ignoreCase = true)) continue
+                if (fromVer.equals(start, ignoreCase = true) && rejectedFirstHopPatchNames.contains(n)) continue
 
                 val patchSha = sha256Map[asset.name] ?: ""
                 val step = PatchStep(
@@ -1088,55 +1142,223 @@ class UpdateManager(
     )
 
     private fun parseUpdateManifestJson(jsonStr: String): UpdateManifest? {
-        return try {
-            val root = JSONObject(jsonStr)
-            val versionName = root.getString("versionName")
-            val versionCode = root.optInt("versionCode", 0)
-            val releaseNotes = root.optString("releaseNotes").takeIf { it.isNotEmpty() }
-            val releaseUrl = root.optString("releaseUrl").takeIf { it.isNotEmpty() }
+        val trimmed = jsonStr.trim()
+        val nativeParsed = try {
+            val root = JSONObject(trimmed)
+            val versionName = root.optString("versionName", "")
+            if (versionName.isNullOrBlank()) {
+                null
+            } else {
+                val versionCode = root.optInt("versionCode", 0)
+                val releaseNotes = root.optString("releaseNotes", "").takeIf { it.isNotEmpty() }
+                val releaseUrl = root.optString("releaseUrl", "").takeIf { it.isNotEmpty() }
 
-            val packagesArray = root.optJSONArray("packages") ?: JSONArray()
-            val packages = mutableListOf<ManifestPackage>()
-            for (i in 0 until packagesArray.length()) {
-                val p = packagesArray.getJSONObject(i)
-                val patchesArray = p.optJSONArray("patches") ?: JSONArray()
-                val patches = mutableListOf<ManifestPatch>()
-                for (j in 0 until patchesArray.length()) {
-                    val patchObj = patchesArray.getJSONObject(j)
-                    patches.add(
-                        ManifestPatch(
-                            fromVersion = patchObj.getString("fromVersion"),
-                            fromSha256 = patchObj.getString("fromSha256"),
-                            patchName = patchObj.getString("patchName"),
-                            patchUrl = patchObj.getString("patchUrl"),
-                            patchSha256 = patchObj.getString("patchSha256"),
-                            patchSizeBytes = patchObj.optLong("patchSizeBytes", 0L),
+                val packagesArray = root.optJSONArray("packages") ?: JSONArray()
+                val packages = mutableListOf<ManifestPackage>()
+                for (i in 0 until packagesArray.length()) {
+                    val p = packagesArray.getJSONObject(i)
+                    val patchesArray = p.optJSONArray("patches") ?: JSONArray()
+                    val patches = mutableListOf<ManifestPatch>()
+                    for (j in 0 until patchesArray.length()) {
+                        val patchObj = patchesArray.getJSONObject(j)
+                        patches.add(
+                            ManifestPatch(
+                                fromVersion = patchObj.getString("fromVersion"),
+                                fromSha256 = patchObj.optString("fromSha256", ""),
+                                patchName = patchObj.getString("patchName"),
+                                patchUrl = patchObj.getString("patchUrl"),
+                                patchSha256 = patchObj.optString("patchSha256", ""),
+                                patchSizeBytes = patchObj.optLong("patchSizeBytes", 0L),
+                            )
+                        )
+                    }
+                    packages.add(
+                        ManifestPackage(
+                            flavor = p.getString("flavor"),
+                            abi = p.getString("abi"),
+                            apkName = p.getString("apkName"),
+                            apkUrl = p.getString("apkUrl"),
+                            apkSha256 = p.optString("apkSha256", ""),
+                            apkSizeBytes = p.optLong("apkSizeBytes", 0L),
+                            patches = patches,
                         )
                     )
                 }
+
+                UpdateManifest(
+                    versionName = versionName,
+                    versionCode = versionCode,
+                    releaseNotes = releaseNotes,
+                    releaseUrl = releaseUrl,
+                    packages = packages,
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+        return nativeParsed ?: parseUpdateManifestJsonFallback(trimmed)
+    }
+
+    /**
+     * Bracket-depth JSON fallback for host JVM unit test environments where android.jar stubs
+     * return empty values from org.json.JSONObject.
+     */
+    private fun parseUpdateManifestJsonFallback(jsonStr: String): UpdateManifest? {
+        val versionName = extractDirectJsonValue(jsonStr, "versionName")?.takeIf { it.isNotBlank() } ?: return null
+        val versionCode = extractDirectJsonValue(jsonStr, "versionCode")?.toIntOrNull() ?: 0
+        val releaseNotes = extractDirectJsonValue(jsonStr, "releaseNotes")?.takeIf { it.isNotEmpty() }
+        val releaseUrl = extractDirectJsonValue(jsonStr, "releaseUrl")?.takeIf { it.isNotEmpty() }
+
+        val packages = mutableListOf<ManifestPackage>()
+        val packagesArrayStr = extractDirectJsonValue(jsonStr, "packages")
+        if (packagesArrayStr != null) {
+            for (pkgBlock in splitTopLevelJsonObjects(packagesArrayStr)) {
+                val flavor = extractDirectJsonValue(pkgBlock, "flavor") ?: continue
+                val abi = extractDirectJsonValue(pkgBlock, "abi") ?: continue
+                val apkName = extractDirectJsonValue(pkgBlock, "apkName") ?: continue
+                val apkUrl = extractDirectJsonValue(pkgBlock, "apkUrl") ?: continue
+                val apkSha256 = extractDirectJsonValue(pkgBlock, "apkSha256") ?: ""
+                val apkSizeBytes = extractDirectJsonValue(pkgBlock, "apkSizeBytes")?.toLongOrNull() ?: 0L
+
+                val patches = mutableListOf<ManifestPatch>()
+                val patchesArrayStr = extractDirectJsonValue(pkgBlock, "patches")
+                if (patchesArrayStr != null) {
+                    for (patchBlock in splitTopLevelJsonObjects(patchesArrayStr)) {
+                        val fromVersion = extractDirectJsonValue(patchBlock, "fromVersion") ?: continue
+                        val fromSha256 = extractDirectJsonValue(patchBlock, "fromSha256") ?: ""
+                        val patchName = extractDirectJsonValue(patchBlock, "patchName") ?: continue
+                        val patchUrl = extractDirectJsonValue(patchBlock, "patchUrl") ?: continue
+                        val patchSha256 = extractDirectJsonValue(patchBlock, "patchSha256") ?: ""
+                        val patchSizeBytes = extractDirectJsonValue(patchBlock, "patchSizeBytes")?.toLongOrNull() ?: 0L
+                        patches.add(
+                            ManifestPatch(
+                                fromVersion = fromVersion,
+                                fromSha256 = fromSha256,
+                                patchName = patchName,
+                                patchUrl = patchUrl,
+                                patchSha256 = patchSha256,
+                                patchSizeBytes = patchSizeBytes,
+                            )
+                        )
+                    }
+                }
                 packages.add(
                     ManifestPackage(
-                        flavor = p.getString("flavor"),
-                        abi = p.getString("abi"),
-                        apkName = p.getString("apkName"),
-                        apkUrl = p.getString("apkUrl"),
-                        apkSha256 = p.getString("apkSha256"),
-                        apkSizeBytes = p.optLong("apkSizeBytes", 0L),
+                        flavor = flavor,
+                        abi = abi,
+                        apkName = apkName,
+                        apkUrl = apkUrl,
+                        apkSha256 = apkSha256,
+                        apkSizeBytes = apkSizeBytes,
                         patches = patches,
                     )
                 )
             }
-
-            UpdateManifest(
-                versionName = versionName,
-                versionCode = versionCode,
-                releaseNotes = releaseNotes,
-                releaseUrl = releaseUrl,
-                packages = packages,
-            )
-        } catch (_: Exception) {
-            null
         }
+
+        return UpdateManifest(
+            versionName = versionName,
+            versionCode = versionCode,
+            releaseNotes = releaseNotes,
+            releaseUrl = releaseUrl,
+            packages = packages,
+        )
+    }
+
+    private fun extractDirectJsonValue(objStr: String, fieldName: String): String? {
+        val target = "\"$fieldName\""
+        var depth = 0
+        var arrayDepth = 0
+        var inString = false
+        var escape = false
+        var i = 0
+        val n = objStr.length
+        while (i < n) {
+            val c = objStr[i]
+            if (escape) {
+                escape = false
+                i++
+                continue
+            }
+            if (inString) {
+                if (c == '\\') escape = true
+                else if (c == '"') inString = false
+                i++
+                continue
+            }
+            when (c) {
+                '{' -> depth++
+                '}' -> depth--
+                '[' -> arrayDepth++
+                ']' -> arrayDepth--
+                '"' -> {
+                    if (depth == 1 && arrayDepth == 0 && objStr.startsWith(target, i)) {
+                        var j = i + target.length
+                        while (j < n && objStr[j].isWhitespace()) j++
+                        if (j < n && objStr[j] == ':') {
+                            j++
+                            while (j < n && objStr[j].isWhitespace()) j++
+                            if (j >= n) return null
+                            return when (objStr[j]) {
+                                '"' -> {
+                                    val sb = StringBuilder()
+                                    j++
+                                    while (j < n) {
+                                        val sc = objStr[j]
+                                        if (sc == '\\' && j + 1 < n) {
+                                            when (val esc = objStr[j + 1]) {
+                                                'n' -> sb.append('\n')
+                                                'r' -> sb.append('\r')
+                                                't' -> sb.append('\t')
+                                                else -> sb.append(esc)
+                                            }
+                                            j += 2
+                                        } else if (sc == '"') {
+                                            break
+                                        } else {
+                                            sb.append(sc)
+                                            j++
+                                        }
+                                    }
+                                    sb.toString()
+                                }
+                                '[' -> {
+                                    val start = j
+                                    var bDepth = 0
+                                    var sIn = false
+                                    var sEsc = false
+                                    while (j < n) {
+                                        val ac = objStr[j]
+                                        if (sEsc) {
+                                            sEsc = false
+                                        } else if (sIn) {
+                                            if (ac == '\\') sEsc = true else if (ac == '"') sIn = false
+                                        } else {
+                                            if (ac == '"') sIn = true
+                                            else if (ac == '[') bDepth++
+                                            else if (ac == ']') {
+                                                bDepth--
+                                                if (bDepth == 0) return objStr.substring(start, j + 1)
+                                            }
+                                        }
+                                        j++
+                                    }
+                                    null
+                                }
+                                else -> {
+                                    val start = j
+                                    while (j < n && objStr[j] != ',' && objStr[j] != '}' && !objStr[j].isWhitespace()) j++
+                                    objStr.substring(start, j).takeIf { it != "null" }
+                                }
+                            }
+                        }
+                    }
+                    inString = true
+                }
+            }
+            i++
+        }
+        return null
     }
 
     fun isVersionNewer(newVer: String, currentVer: String, newCode: Int = 0, currentCode: Int = 0): Boolean {
