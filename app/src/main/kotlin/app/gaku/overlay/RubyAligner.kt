@@ -387,42 +387,43 @@ object RubyAligner {
     }
 
     /**
-     * Clamps the horizontal ruby vertical position so it never overlaps the line above.
+     * Calculates the safe vertical position for horizontal ruby.
+     * GUARANTEE: The returned bottom is strictly <= targetTop - minMargin so ruby NEVER covers kanji!
      */
     fun clampHorizontalRubyTop(
-        preferredTop: Float,
+        targetTop: Float,
         pillH: Float,
         constraint: SpacingConstraint,
-        minMargin: Float = 1.5f,
+        minMargin: Float = 1.2f,
     ): Pair<Float, Float> {
-        var top = preferredTop
-        var bottom = top + pillH
+        val bottom = targetTop - minMargin
+        var top = bottom - pillH
         if (constraint.hasLineAbove) {
             val safeTop = constraint.lineAboveBottom + minMargin
             if (top < safeTop) {
+                // If space is tight, keep top >= safeTop, but NEVER push bottom down into the kanji!
                 top = safeTop
-                bottom = top + pillH
             }
         }
         return top to bottom
     }
 
     /**
-     * Clamps the vertical ruby horizontal position so it never overlaps the line to the right.
+     * Calculates the safe horizontal position for vertical ruby (tategaki).
+     * GUARANTEE: The returned left is strictly >= targetRight + minMargin so ruby NEVER covers kanji!
      */
     fun clampVerticalRubyLeft(
-        preferredLeft: Float,
+        targetRight: Float,
         pillW: Float,
         constraint: SpacingConstraint,
-        minMargin: Float = 1.5f,
+        minMargin: Float = 1.2f,
     ): Pair<Float, Float> {
-        var left = preferredLeft
+        val left = targetRight + minMargin
         var right = left + pillW
         if (constraint.hasLineRight) {
             val safeRight = constraint.lineRightLeft - minMargin
             if (right > safeRight) {
                 right = safeRight
-                left = right - pillW
             }
         }
         return left to right

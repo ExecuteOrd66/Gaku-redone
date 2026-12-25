@@ -90,16 +90,27 @@ class WordPopup(
     private fun maxW(): Int {
         val (sw, _) = Overlay.screenSize(ctx)
         val s = scale()
-        return min(sw - ctx.dpi(12), (ctx.dpi(376) * s).toInt())
+        return min(sw - ctx.dpi(12), (ctx.dpi(380) * s).toInt())
     }
-    private fun maxH(): Int = (Overlay.screenSize(ctx).second * 0.65f * scale()).toInt()
+    private fun maxH(): Int {
+        val sh = Overlay.screenSize(ctx).second
+        val sw = Overlay.screenSize(ctx).first
+        val s = scale()
+        val isLandscape = sw > sh
+        val ratio = if (isLandscape) 0.86f else 0.78f
+        return (sh * ratio * s).toInt().coerceAtMost(sh - ctx.dpi(16))
+    }
 
     fun show(word: ParsedWord, anchorRect: Rect, avoidRect: Rect?) {
         val t0 = System.nanoTime()
         anchor = anchorRect; avoid = avoidRect
         val cached = runCatching { CardCache.peek(word) != null }.getOrNull()
         detail.scaleFactor = scale()
-        detail.bind(word, (Overlay.screenSize(ctx).second * 0.35f * scale()).toInt())
+        val sh = Overlay.screenSize(ctx).second
+        val sw = Overlay.screenSize(ctx).first
+        val isLandscape = sw > sh
+        val bodyLimitRatio = if (isLandscape) 0.72f else 0.65f
+        detail.bind(word, (sh * bodyLimitRatio * scale()).toInt())
         TapLatency.bound(word.lemma, cached)
         val t1 = System.nanoTime()
         val wasShowing = isShowing

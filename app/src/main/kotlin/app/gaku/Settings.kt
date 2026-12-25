@@ -78,6 +78,8 @@ class Settings(context: Context) : SrsSettings {
     val snapEnabled get() = bool("snap_enabled", true)
     val showPresetBar get() = bool("show_preset_bar", true)
     val showFloatingToolbar get() = bool("show_floating_toolbar", true)
+    val joyconEnabled get() = bool("joycon_enabled", true)
+    val joyconEdge get() = str("joycon_edge", "right")
     val popupScalePct: Int
         get() = runCatching {
             prefs.getInt("popup_scale_pct", 100)
@@ -92,8 +94,16 @@ class Settings(context: Context) : SrsSettings {
     val underlineWords get() = bool("underline_words", true)
     val furiganaMode: FuriganaMode
         get() = FuriganaMode.fromPref(str("furigana_mode", "off"))
+    val furiganaScalePct: Int
+        get() = runCatching {
+            prefs.getInt("furigana_scale_pct", 50)
+        }.getOrElse {
+            prefs.getString("furigana_scale_pct", "50")?.toIntOrNull() ?: 50
+        }.coerceIn(25, 75)
+    val furiganaScale: Float
+        get() = furiganaScalePct / 100f
     val furiganaPitchColors get() = bool("furigana_pitch_colors", true)
-    val activeLineFuriganaFocus get() = bool("active_line_furigana_focus", false)
+    val activeLineFuriganaFocus get() = bool("active_line_furigana_focus", true)
     val experimentalRasterPitchRecolor get() = bool("experimental_raster_pitch_recolor", false)
     val showOneTargetGlow get() = bool("show_1t_glow", true)
 

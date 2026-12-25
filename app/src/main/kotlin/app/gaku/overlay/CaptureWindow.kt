@@ -94,12 +94,116 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         textAlign = Paint.Align.CENTER
     }
     var activeLineIndex: Int = 0; private set
+    var activeWordIndex: Int = 0; private set
+
     fun setActiveLine(line: Int) {
         if (activeLineIndex != line) {
             activeLineIndex = line
+            activeWordIndex = 0
             invalidate()
         }
     }
+
+    // Joycon & Word Cursor Navigation
+    private var joyconCenterX = 0f
+    private var joyconCenterY = 0f
+    private val joyconRadius = context.dp(26f) // 52dp diameter
+    private val joyconTouchReach = joyconRadius + context.dp(14f)
+    private var joyconTouching = false
+    private var joyconDownX = 0f
+    private var joyconDownY = 0f
+    private var joyconPuckX = 0f
+    private var joyconPuckY = 0f
+    private var joyconDragTotal = 0f
+    private var joyconStepAccumulatorY = 0f
+    private var joyconStepAccumulatorX = 0f
+
+    // Joycon Paints
+    private val joyconBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x44101423 // dark translucent glass
+    }
+    private val joyconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(1.2f)
+        color = 0x60FFFFFF
+    }
+    private val joyconPuckPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x883949AB.toInt() // indigo puck fill
+    }
+    private val joyconPuckStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(1.2f)
+        color = 0xAAFFFFFF.toInt()
+    }
+    private val joyconTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDDFFFFFF.toInt()
+        textSize = context.dp(9f)
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    private val joyconSmallTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDDFFFFFF.toInt()
+        textSize = context.dp(7.5f)
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+    }
+    private val cursorBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x2E3949AB // subtle cursor fill
+    }
+    private val cursorStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(2f)
+        color = 0xD08C9EFF.toInt() // luminous cursor glow
+    }
+    private val cursorRect = RectF()
+
+    fun getLines(): List<Int> {
+        val lineList = words.map { it.lineIndex }.distinct().sorted()
+        return if (lineList.isNotEmpty()) lineList else chars.map { it.line }.distinct().sorted()
+    }
+
+    fun getWordsOnLine(lineIdx: Int): List<OverlayWord> {
+        val lineWords = words.filter { it.lineIndex == lineIdx && it.word.isLookupable && it.boxes.isNotEmpty() }
+        val isVert = words.any { it.vertical }
+        return if (isVert) {
+            lineWords.sortedBy { it.boxes.first().top }
+        } else {
+            lineWords.sortedBy { it.boxes.first().left }
+        }
+    }
+
+    fun getFocusedWord(): OverlayWord? {
+        val onLine = getWordsOnLine(activeLineIndex)
+        return onLine.getOrNull(activeWordIndex) ?: onLine.firstOrNull() ?: words.firstOrNull { it.word.isLookupable }
+    }
+
+    fun stepActiveLine(delta: Int) {
+        val lines = getLines()
+        if (lines.isEmpty()) return
+        val currentPos = lines.indexOf(activeLineIndex).coerceAtLeast(0)
+        val nextPos = (currentPos + delta).coerceIn(0, lines.size - 1)
+        if (nextPos != currentPos) {
+            activeLineIndex = lines[nextPos]
+            activeWordIndex = 0
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            invalidate()
+        }
+    }
+
+    fun stepActiveWord(delta: Int) {
+        val onLine = getWordsOnLine(activeLineIndex)
+        if (onLine.isEmpty()) return
+        val nextWordIdx = (activeWordIndex + delta).coerceIn(0, onLine.size - 1)
+        if (nextWordIdx != activeWordIndex) {
+            activeWordIndex = nextWordIdx
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            invalidate()
+        }
+    }
+
     private val lowConf = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = context.dp(1.2f); color = 0xFFFFC107.toInt()
         pathEffect = DashPathEffect(floatArrayOf(context.dp(2f), context.dp(2f)), 0f)
@@ -218,6 +322,11 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
         // Record screen-coordinate bounding boxes of detected words and lines for snap grid logic
         if (words.isNotEmpty()) {
+            val lines = words.map { it.lineIndex }.distinct().sorted()
+            if (activeLineIndex !in lines) {
+                activeLineIndex = lines.firstOrNull() ?: 0
+            }
+            activeWordIndex = 0
             lastScanWordBoxes.clear()
             lastScanLineBoxes.clear()
             val winRect = Overlay.screenRect(this)
@@ -323,6 +432,17 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             RubyAligner.drawRasterPitchRecoloring(canvas, words, furiTextPaint)
         }
 
+        // Pass 1.8: Luminous cursor highlight for the active Joycon focused word
+        val focusedWord = getFocusedWord()
+        if (focusedWord != null && focusedWord.boxes.isNotEmpty()) {
+            val cPad = context.dp(2f)
+            for (b in focusedWord.boxes) {
+                cursorRect.set(b.left - cPad, b.top - cPad, b.right + cPad, b.bottom + cPad)
+                canvas.drawRoundRect(cursorRect, context.dp(4f), context.dp(4f), cursorBoxPaint)
+                canvas.drawRoundRect(cursorRect, context.dp(4f), context.dp(4f), cursorStrokePaint)
+            }
+        }
+
         // Pass 2: Precision kanji-aligned furigana on top of chrome/underlines with anti-collision & pitch accent
         if (furiMode != FuriganaMode.OFF) {
             drawnRubyCount = 0
@@ -334,6 +454,8 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 val ow = words[idx]
                 if (!ow.word.isLookupable || ow.boxes.isEmpty()) continue
                 if (!shouldDrawFurigana(ow, furiMode)) continue
+                // Single active-line furigana focus: only the line selected via joycon / tap displays furigana
+                if (settings.activeLineFuriganaFocus && isMultiLine && ow.lineIndex != activeLineIndex) continue
                 val segs = wordRubySegments.getOrElse(idx) {
                     RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
                 }
@@ -360,6 +482,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 }
             }
         }
+
+        // Pass 3: Edge-docked Virtual Joycon / Digital Scroll Wheel
+        drawJoycon(canvas, w, h)
     }
 
     private fun shouldDrawFurigana(ow: OverlayWord, mode: FuriganaMode): Boolean {
@@ -457,6 +582,11 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val reading = seg.ruby.take(12)
         if (reading.isEmpty()) return
 
+        // User-controlled character font size calculation (typically 33% to 50%)
+        val charHeight = max(target.height(), context.dp(12f))
+        val targetTextSize = (charHeight * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
+        furiTextPaint.textSize = targetTextSize
+
         // Color ruby text and pill outline according to pitch accent category
         val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
         furiTextPaint.color = pColor
@@ -467,8 +597,8 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val tw = furiTextPaint.measureText(reading)
         val fm = furiTextPaint.fontMetrics
         val th = fm.descent - fm.ascent
-        val padH = context.dp(3f)
-        val padV = context.dp(1f)
+        val padH = context.dp(2.5f)
+        val padV = context.dp(0.8f)
         val pillW = tw + padH * 2f
         val pillH = th + padV * 2f
 
@@ -481,10 +611,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val minLeft = margin
         val maxLeft = (width - margin - pillW).coerceAtLeast(minLeft)
 
-        val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
-        val prefBottom = (target.top - context.dp(1.5f) - extraGlowGap).coerceAtLeast(margin + pillH)
-        val prefTop = prefBottom - pillH
-        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(prefTop, pillH, constraint, context.dp(1.5f))
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
+        val effectiveTargetTop = target.top - extraGlowGap
+        val (top, bottom) = RubyAligner.clampHorizontalRubyTop(effectiveTargetTop, pillH, constraint, context.dp(1.2f))
 
         var left = (target.centerX() - pillW / 2f).coerceIn(minLeft, maxLeft)
         val minGap = context.dp(2f)
@@ -509,9 +638,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         val right = left + pillW
         furiRect.set(left, top, right, bottom)
-        canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
+        canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiBgPaint)
         if (furiStrokePaint.color != 0) {
-            canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiStrokePaint)
+            canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiStrokePaint)
         }
         canvas.drawText(reading, (left + right) / 2f, bottom - padV - fm.descent, furiTextPaint)
         recordDrawnRuby(left, top, right, bottom)
@@ -527,6 +656,11 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val reading = seg.ruby.take(12)
         if (reading.isEmpty()) return
 
+        // User-controlled character font size calculation (typically 33% to 50%)
+        val charWidth = max(target.width(), context.dp(12f))
+        val targetTextSize = (charWidth * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
+        furiTextPaint.textSize = targetTextSize
+
         // Color ruby text and pill outline according to pitch accent category
         val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
         furiTextPaint.color = pColor
@@ -541,8 +675,8 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             val w = furiTextPaint.measureText(reading, i, i + 1)
             if (w > maxCharW) maxCharW = w
         }
-        val padH = context.dp(2f)
-        val padV = context.dp(2f)
+        val padH = context.dp(1.8f)
+        val padV = context.dp(1.8f)
         val pillW = maxCharW + padH * 2f
         val pillH = charStep * reading.length + padV * 2f
 
@@ -552,10 +686,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
 
         val margin = borderInset.toFloat() + context.dp(1.5f)
-        val extraGlowGap = if (hasOneTargetGlow) context.dp(2.5f) else 0f
-        val maxLeft = (width - margin - pillW).coerceAtLeast(margin)
-        val prefLeft = (target.right + context.dp(2f) + extraGlowGap).coerceIn(margin, maxLeft)
-        val (left, right) = RubyAligner.clampVerticalRubyLeft(prefLeft, pillW, constraint, context.dp(1.5f))
+        val extraGlowGap = if (hasOneTargetGlow) context.dp(2f) else 0f
+        val effectiveTargetRight = target.right + extraGlowGap
+        val (left, right) = RubyAligner.clampVerticalRubyLeft(effectiveTargetRight, pillW, constraint, context.dp(1.2f))
 
         val minTop = margin
         val maxTop = (height - margin - pillH).coerceAtLeast(minTop)
@@ -582,9 +715,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         val bottom = top + pillH
         furiRect.set(left, top, right, bottom)
-        canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiBgPaint)
+        canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiBgPaint)
         if (furiStrokePaint.color != 0) {
-            canvas.drawRoundRect(furiRect, context.dp(4f), context.dp(4f), furiStrokePaint)
+            canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiStrokePaint)
         }
 
         val cx = (left + right) / 2f
@@ -603,6 +736,49 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             }
         }
         recordDrawnRuby(left, top, right, bottom)
+    }
+
+    private fun drawJoycon(canvas: Canvas, w: Float, h: Float) {
+        if (!settings.joyconEnabled) return
+        val margin = context.dp(8f)
+        val cx = if (settings.joyconEdge == "left") joyconRadius + margin else w - joyconRadius - margin
+        val cy = (h * 0.5f).coerceIn(joyconRadius + margin, h - joyconRadius - margin)
+        joyconCenterX = cx
+        joyconCenterY = cy
+
+        val alpha = if (joyconTouching) 220 else if (words.isNotEmpty()) 110 else 55
+        joyconBasePaint.alpha = (alpha * 0.5f).toInt()
+        joyconStrokePaint.alpha = alpha
+        joyconPuckPaint.alpha = (alpha * 0.85f).toInt()
+        joyconPuckStrokePaint.alpha = alpha
+        joyconTextPaint.alpha = alpha
+
+        // Base dial
+        canvas.drawCircle(cx, cy, joyconRadius, joyconBasePaint)
+        canvas.drawCircle(cx, cy, joyconRadius, joyconStrokePaint)
+
+        // Directional arrows
+        val arrOffset = joyconRadius * 0.65f
+        canvas.drawText("▲", cx, cy - arrOffset + context.dp(3f), joyconTextPaint)
+        canvas.drawText("▼", cx, cy + arrOffset + context.dp(3f), joyconTextPaint)
+        canvas.drawText("◀", cx - arrOffset, cy + context.dp(3f), joyconTextPaint)
+        canvas.drawText("▶", cx + arrOffset, cy + context.dp(3f), joyconTextPaint)
+
+        // Active line badge if multi-line text
+        val lines = getLines()
+        if (lines.size > 1) {
+            val lineNum = (lines.indexOf(activeLineIndex) + 1).coerceAtLeast(1)
+            val lineBadge = "L$lineNum/${lines.size}"
+            joyconSmallTextPaint.alpha = alpha
+            canvas.drawText(lineBadge, cx, cy - joyconRadius - context.dp(2f), joyconSmallTextPaint)
+        }
+
+        // Dynamic deflecting center puck
+        val px = cx + joyconPuckX
+        val py = cy + joyconPuckY
+        canvas.drawCircle(px, py, context.dp(9.5f), joyconPuckPaint)
+        canvas.drawCircle(px, py, context.dp(9.5f), joyconPuckStrokePaint)
+        canvas.drawText("⌖", px, py + context.dp(3f), joyconTextPaint)
     }
 
     private fun recordDrawnRuby(left: Float, top: Float, right: Float, bottom: Float) {
@@ -625,6 +801,9 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             val w = wordAt(e.x, e.y) ?: return false
             TapLatency.tap(e.downTime, e.eventTime)
             setActiveLine(w.lineIndex)
+            val onLine = getWordsOnLine(w.lineIndex)
+            val idx = onLine.indexOf(w)
+            if (idx >= 0) activeWordIndex = idx
             listener.onWordTap(w)
             return true
         }
@@ -669,6 +848,19 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 lastDownEvent?.recycle()
                 lastDownEvent = MotionEvent.obtain(e)
 
+                val joyconDist = hypot(e.x - joyconCenterX, e.y - joyconCenterY)
+                if (settings.joyconEnabled && joyconDist <= joyconTouchReach) {
+                    mode = 3 // Joycon Mode
+                    joyconTouching = true
+                    joyconDownX = e.x; joyconDownY = e.y
+                    joyconPuckX = 0f; joyconPuckY = 0f
+                    joyconDragTotal = 0f
+                    joyconStepAccumulatorY = 0f
+                    joyconStepAccumulatorX = 0f
+                    invalidate()
+                    return true
+                }
+
                 if (hypot(e.x, e.y) < touchReach) beginDrag(1, e)
                 else if (hypot(width - e.x, height - e.y) < touchReach) beginDrag(2, e)
                 else {
@@ -676,6 +868,42 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (mode == 3) {
+                    val dx = e.x - joyconDownX
+                    val dy = e.y - joyconDownY
+                    joyconDragTotal += hypot(e.x - lastDownX, e.y - lastDownY)
+                    lastDownX = e.x; lastDownY = e.y
+
+                    joyconPuckX = dx.coerceIn(-context.dp(12f), context.dp(12f))
+                    joyconPuckY = dy.coerceIn(-context.dp(12f), context.dp(12f))
+
+                    val isVert = words.any { it.vertical }
+                    val stepY = context.dp(18f)
+                    val stepX = context.dp(16f)
+
+                    joyconStepAccumulatorY += dy
+                    joyconDownY = e.y
+                    if (joyconStepAccumulatorY <= -stepY) {
+                        if (isVert) stepActiveWord(-1) else stepActiveLine(-1)
+                        joyconStepAccumulatorY = 0f
+                    } else if (joyconStepAccumulatorY >= stepY) {
+                        if (isVert) stepActiveWord(+1) else stepActiveLine(+1)
+                        joyconStepAccumulatorY = 0f
+                    }
+
+                    joyconStepAccumulatorX += dx
+                    joyconDownX = e.x
+                    if (joyconStepAccumulatorX >= stepX) {
+                        if (isVert) stepActiveLine(-1) else stepActiveWord(+1)
+                        joyconStepAccumulatorX = 0f
+                    } else if (joyconStepAccumulatorX <= -stepX) {
+                        if (isVert) stepActiveLine(+1) else stepActiveWord(-1)
+                        joyconStepAccumulatorX = 0f
+                    }
+                    invalidate()
+                    return true
+                }
+
                 if (hypot(e.x - lastDownX, e.y - lastDownY) > context.dp(6f)) {
                     removeCallbacks(longPressRunnable)
                 }
@@ -684,7 +912,7 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                     if (mode == 1) {
                         params.x = startX + dx; params.y = startY + dy
                         snap()
-                    } else {
+                    } else if (mode == 2) {
                         params.width = max(minSize, startW + dx); params.height = max(minSize, startH + dy)
                         snapResize()
                     }
@@ -698,6 +926,23 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 removeCallbacks(longPressRunnable)
                 lastDownEvent?.recycle()
                 lastDownEvent = null
+
+                if (mode == 3) {
+                    mode = 0
+                    joyconTouching = false
+                    joyconPuckX = 0f; joyconPuckY = 0f
+                    if (joyconDragTotal < context.dp(8f)) {
+                        // Instant lookup of focused word on quick tap
+                        val focused = getFocusedWord()
+                        if (focused != null) {
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            listener.onWordTap(focused)
+                        }
+                    }
+                    invalidate()
+                    return true
+                }
+
                 if (mode != 0) {
                     val moved = abs(e.rawX - downRawX) + abs(e.rawY - downRawY) > context.dp(6f)
                     mode = 0; snappedV = false; snappedH = false

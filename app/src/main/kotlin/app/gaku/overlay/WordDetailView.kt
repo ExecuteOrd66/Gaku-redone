@@ -173,41 +173,44 @@ class WordDetailView(
         applyScale()
         elevation = context.dp(if (dark) 8f else 2f)
 
-        // Breadcrumbs bar
-        addView(crumbScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.4f).toInt() })
+        // Breadcrumbs bar (only shown when stack.size > 1 in recursive mode)
+        addView(crumbScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = (g * 0.2f).toInt() })
 
-        // Header: Headword + (Pitch graph | Audio | Status | Close)
+        // Sticky Header (~10% vertical space): Headword + Reading + Pitch Accent graph + Audio + Status + Close
         val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val headCol = LinearLayout(context).apply { orientation = VERTICAL; addView(readingTv); addView(headTv) }
+        val headCol = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(headTv)
+            addView(readingTv.apply { setPadding((g * 0.4f).toInt(), 0, 0, 0) })
+            addView(headerPitchView.apply { setPadding((g * 0.4f).toInt(), 0, 0, 0) })
+        }
         header.addView(headCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (g * 0.4f).toInt() })
 
         val topBtns = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
-        // 1. Compact Pitch Accent Graph directly to the left of the audio button in the header
-        topBtns.addView(headerPitchView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = (g * 0.4f).toInt()
-        })
-
-        // 2. Audio button
+        // Audio button
         audioBtn.apply {
-            setPadding((g * 0.75f).toInt(), (g * 0.25f).toInt(), (g * 0.75f).toInt(), (g * 0.25f).toInt())
+            setPadding((g * 0.65f).toInt(), (g * 0.2f).toInt(), (g * 0.65f).toInt(), (g * 0.2f).toInt())
             background = pill(surface, hair)
             contentDescription = "Speak word"
             setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) } }
             setOnLongClickListener { word?.let { actions?.onSpeak(it, speakSentence = true) }; true }
         }
         topBtns.addView(audioBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = (g * 0.4f).toInt()
+            marginEnd = (g * 0.35f).toInt()
         })
 
-        // 3. Status Cycle pill
-        topBtns.addView(statusTv, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = (g * 0.4f).toInt()
+        // Status Cycle pill
+        topBtns.addView(statusTv.apply {
+            setPadding((g * 0.65f).toInt(), (g * 0.2f).toInt(), (g * 0.65f).toInt(), (g * 0.2f).toInt())
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (g * 0.35f).toInt()
         })
 
-        // 4. Close button
-        topBtns.addView(tv("✕", 16f, ink2).apply {
-            setPadding((g * 0.6f).toInt(), 0, (g * 0.2f).toInt(), 0)
+        // Close button
+        topBtns.addView(tv("✕", 15f, ink2).apply {
+            setPadding((g * 0.4f).toInt(), 0, (g * 0.2f).toInt(), 0)
             setOnClickListener { actions?.onClose() }
             contentDescription = "Close"
         })
@@ -215,47 +218,50 @@ class WordDetailView(
         header.addView(topBtns, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(header)
 
-        // Meta strip: Frequency + In Anki + Seen Nudge + Span Nudge
-        metaRow.addView(metaStrip)
-        addView(metaRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.35f).toInt() })
-
-        // Quick Kanji chips strip
-        kanjiChipsScroll.addView(kanjiChipsRow)
-        addView(kanjiChipsScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.35f).toInt() })
-
-        addView(subTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.25f).toInt() })
+        // Subtle divider separating sticky header from scrollable definitions
         addView(View(context).apply { setBackgroundColor(hair) }, LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(1)).apply {
-            topMargin = (g * 0.5f).toInt()
-            bottomMargin = (g * 0.35f).toInt()
-        })
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        // Primary action strip
-        addView(primaryRow, LayoutParams(LayoutParams.MATCH_PARENT, (context.dpi(34) * scaleFactor).toInt()).apply {
-            topMargin = (g * 0.7f).toInt()
+            topMargin = (g * 0.35f).toInt()
+            bottomMargin = (g * 0.25f).toInt()
         })
 
-        // Secondary chip scroll
+        // Scrollable Definitions Body (~80% vertical space) - takes layout_weight = 1f
+        metaRow.addView(metaStrip)
+        kanjiChipsScroll.addView(kanjiChipsRow)
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Message banner
+        addView(message, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.2f).toInt() })
+
+        // Sticky Footer (~10% vertical space): Single consolidated action bar
+        val bottomBar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bottomBar.addView(primaryRow, LayoutParams(0, (context.dpi(30) * scaleFactor).toInt(), 1.4f).apply {
+            marginEnd = (g * 0.4f).toInt()
+        })
         secondaryScroll.addView(secondaryRow)
-        addView(secondaryScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.5f).toInt() })
-        addView(message, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (g * 0.5f).toInt() })
+        bottomBar.addView(secondaryScroll, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = (g * 0.35f).toInt()
+        })
     }
 
     private fun applyScale() {
-        val padH = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_h) * scaleFactor).toInt() }.getOrDefault((context.dpi(12) * scaleFactor).toInt())
-        val padV = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_v) * scaleFactor).toInt() }.getOrDefault((context.dpi(8) * scaleFactor).toInt())
+        val padH = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_h) * scaleFactor).toInt() }.getOrDefault((context.dpi(10) * scaleFactor).toInt())
+        val padV = runCatching { (context.resources.getDimensionPixelSize(R.dimen.gaku_popup_padding_v) * scaleFactor).toInt() }.getOrDefault((context.dpi(7) * scaleFactor).toInt())
         setPadding(padH, padV, padH, padV)
         background = GradientDrawable().apply {
             setColor(if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD)
-            cornerRadius = context.dp(16f * scaleFactor)
+            cornerRadius = context.dp(14f * scaleFactor)
             setStroke(context.dpi(1), hair)
         }
-        readingTv.textSize = 12f * scaleFactor
-        headTv.textSize = 24f * scaleFactor
-        audioBtn.textSize = 14f * scaleFactor
-        statusTv.textSize = 10.5f * scaleFactor
-        subTv.textSize = 11.5f * scaleFactor
-        (primaryRow.layoutParams as? LayoutParams)?.height = (context.dpi(34) * scaleFactor).toInt()
+        readingTv.textSize = 11.5f * scaleFactor
+        headTv.textSize = 21f * scaleFactor
+        audioBtn.textSize = 13f * scaleFactor
+        statusTv.textSize = 10f * scaleFactor
+        subTv.textSize = 11f * scaleFactor
+        (primaryRow.layoutParams as? LayoutParams)?.height = (context.dpi(30) * scaleFactor).toInt()
     }
 
     private var configuredMaxBodyHeight = Int.MAX_VALUE
@@ -480,7 +486,31 @@ class WordDetailView(
 
         body.removeAllViews()
 
-        // 1. Example sentence / context if available
+        // 1. Deinflections inside scrollable body
+        if (sub.isNotEmpty()) {
+            (subTv.parent as? android.view.ViewGroup)?.removeView(subTv)
+            body.addView(subTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (g * 0.25f).toInt()
+            })
+        }
+
+        // 2. Meta strip (Frequency + In Anki + Seen Nudge + Span Nudge) inside scrollable body
+        if (metaStrip.childCount > 0) {
+            (metaRow.parent as? android.view.ViewGroup)?.removeView(metaRow)
+            body.addView(metaRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (g * 0.3f).toInt()
+            })
+        }
+
+        // 3. Quick Kanji chips strip inside scrollable body
+        if (info.kanji.isNotEmpty()) {
+            (kanjiChipsScroll.parent as? android.view.ViewGroup)?.removeView(kanjiChipsScroll)
+            body.addView(kanjiChipsScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (g * 0.3f).toInt()
+            })
+        }
+
+        // 4. Example sentence / context if available
         val sentenceText = w.meta["sentence"] ?: w.meta["context"]
         if (!sentenceText.isNullOrBlank()) {
             addSentenceContext(sentenceText, head)
@@ -815,10 +845,10 @@ class WordDetailView(
 
     private fun renderActions(w: ParsedWord) {
         primaryRow.removeAllViews(); secondaryRow.removeAllViews()
-        primaryRow.background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(10f * scaleFactor); setStroke(context.dpi(1), hair) }
+        primaryRow.background = GradientDrawable().apply { setColor(surface); cornerRadius = context.dp(8f * scaleFactor); setStroke(context.dpi(1), hair) }
         primaryRow.clipToOutline = true
         if (w.status.isNew) {
-            segment("＋ Add", Palette.INDIGO, filled = true, weight = 1.8f) { actions?.onMine(w, MiningAction.ADD) }
+            segment("＋ Add", Palette.INDIGO, filled = true, weight = 1.5f) { actions?.onMine(w, MiningAction.ADD) }
             segment("Known", Palette.MATCHA) { actions?.onMine(w, MiningAction.NEVER_FORGET) }
             segment("Ignore", ink2) { actions?.onMine(w, MiningAction.BLACKLIST) }
         } else {
@@ -826,29 +856,29 @@ class WordDetailView(
             val colors = mapOf(Grade.NOTHING to Palette.VERMILION, Grade.SOMETHING to 0xFFE67E22.toInt(), Grade.HARD to Palette.KIN, Grade.GOOD to Palette.MATCHA, Grade.EASY to accent)
             Grade.entries.forEach { gr -> segment(labels[gr] ?: gr.label, colors[gr]!!) { actions?.onGrade(w, gr) } }
         }
-        secondaryChip("✦ In this sentence", fg = Color.WHITE, fill = Palette.INDIGO) { actions?.onExplainWord(w) }
-        secondaryChip("＋ Anki", fg = if (dark) Palette.VERMILION.lighten() else Palette.VERMILION) { actions?.onAnki(w) }
-        secondaryChip("🔊 Sentence") { actions?.onSpeak(w, speakSentence = true) }
+        secondaryChip("✦ Explain", fg = Color.WHITE, fill = Palette.INDIGO) { actions?.onExplainWord(w) }
         secondaryChip("⧉ Copy") { actions?.onCopy(w) }
+        secondaryChip("＋ Anki", fg = if (dark) Palette.MATCHA.lighten() else Palette.MATCHA) { actions?.onAnki(w) }
         if (showEditButton && w.meta[CardCache.NESTED] == null) secondaryChip("✎ Edit") { actions?.onEditText() }
+        secondaryChip("🔊 Sent.") { actions?.onSpeak(w, speakSentence = true) }
         if (!w.status.isNew) secondaryChip("↺ Reset") { actions?.onMine(w, MiningAction.RESET) }
     }
 
     private fun segment(label: String, color: Int, filled: Boolean = false, weight: Float = 1f, onClick: () -> Unit) {
         if (primaryRow.childCount > 0) primaryRow.addView(View(context).apply { setBackgroundColor(hair) }, LayoutParams(context.dpi(1), LayoutParams.MATCH_PARENT))
-        primaryRow.addView(tv(label, 12.5f, if (filled) 0xFFFFFFFF.toInt() else (if (dark) color.lighten() else color), bold = true).apply {
+        primaryRow.addView(tv(label, 11.5f, if (filled) 0xFFFFFFFF.toInt() else (if (dark) color.lighten() else color), bold = true).apply {
             gravity = Gravity.CENTER; maxLines = 1
-            if (filled) background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(9f * scaleFactor) }
+            if (filled) background = GradientDrawable().apply { setColor(color); cornerRadius = context.dp(7f * scaleFactor) }
             setOnClickListener { onClick() }
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, weight))
     }
 
     private fun secondaryChip(label: String, fg: Int = ink2, fill: Int = 0, onClick: () -> Unit) {
-        secondaryRow.addView(tv(label, 11.5f, fg, bold = true).apply {
-            setPadding((g * 1.2f).toInt(), (g * 0.4f).toInt(), (g * 1.2f).toInt(), (g * 0.4f).toInt())
+        secondaryRow.addView(tv(label, 11f, fg, bold = true).apply {
+            setPadding((g * 0.7f).toInt(), (g * 0.3f).toInt(), (g * 0.7f).toInt(), (g * 0.3f).toInt())
             background = pill(fill, if (fill != 0) 0 else hair)
             setOnClickListener { onClick() }
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.6f).toInt() })
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (g * 0.35f).toInt() })
     }
 
     // ------------------------------------------------------------------------------------------------ recursion

@@ -236,7 +236,7 @@ class RubyAlignerTest {
 
         // Top is clamped so it never overlaps lineAboveBottom
         val (clampedTop, _) = RubyAligner.clampHorizontalRubyTop(
-            preferredTop = 100f,
+            targetTop = target.top,
             pillH = 16f,
             constraint = activeConstraint,
             minMargin = 1.5f,
