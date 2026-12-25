@@ -46,6 +46,51 @@ class UpdateManager(
         const val OBTAINIUM_DEEP_LINK = "obtainium://app/https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
         const val OBTAINIUM_INFO_URL = "https://obtainium.imranr.dev/"
         const val GITHUB_RELEASES_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+
+        /**
+         * Splits top-level JSON objects from a JSON string or array using a bracket-depth
+         * counting scanner that safely balances braces outside string literals.
+         */
+        fun splitTopLevelJsonObjects(jsonStr: String): List<String> {
+            val result = mutableListOf<String>()
+            var depth = 0
+            var inString = false
+            var escape = false
+            var startIndex = -1
+
+            for (i in jsonStr.indices) {
+                val c = jsonStr[i]
+                if (escape) {
+                    escape = false
+                    continue
+                }
+                if (c == '\\' && inString) {
+                    escape = true
+                    continue
+                }
+                if (c == '"') {
+                    inString = !inString
+                    continue
+                }
+                if (!inString) {
+                    if (c == '{') {
+                        if (depth == 0) {
+                            startIndex = i
+                        }
+                        depth++
+                    } else if (c == '}') {
+                        if (depth > 0) {
+                            depth--
+                            if (depth == 0 && startIndex != -1) {
+                                result.add(jsonStr.substring(startIndex, i + 1))
+                                startIndex = -1
+                            }
+                        }
+                    }
+                }
+            }
+            return result
+        }
     }
 
     /**
@@ -89,7 +134,8 @@ class UpdateManager(
         val baseSha256 = getInstalledApkSha256()
 
         // 1. Try GitHub Releases API
-        val release = fetchLatestGitHubRelease(includePrereleases)
+        val releases = fetchGitHubReleases(includePrereleases)
+        val release = releases.firstOrNull()
             ?: fetchFallbackManifestRelease()
             ?: throw IllegalStateException("Could not fetch release information from GitHub API or raw fallback.")
 
@@ -108,12 +154,21 @@ class UpdateManager(
                 deltaPatchAsset = null,
                 canUseDelta = false,
                 baseApkSha256 = baseSha256,
+                patchChain = emptyList(),
             )
         }
 
-        // 2. Look for update-manifest.json or SHA256SUMS.txt in assets
+        // 2. Look for update-manifest.json or SHA256SUMS.txt in assets across releases
         val manifest = fetchManifestFromAssets(release.assets)
-        val sha256Map = fetchSha256SumsFromAssets(release.assets)
+        val sha256Map = fetchSha256SumsFromAssets(release.assets).toMutableMap()
+        for (r in releases) {
+            if (r != release) {
+                val sums = fetchSha256SumsFromAssets(r.assets)
+                for ((k, v) in sums) {
+                    sha256Map.putIfAbsent(k, v)
+                }
+            }
+        }
 
         // 3. Find matching APK for flavor and ABI
         var targetApkAsset: ReleaseAsset? = null
@@ -121,6 +176,7 @@ class UpdateManager(
         var deltaPatchAsset: ReleaseAsset? = null
         var patchSha256: String? = null
         var fallbackReason: String? = null
+        var patchChain: List<PatchStep> = emptyList()
 
         if (manifest != null) {
             val pkg = manifest.packages.find {
@@ -136,10 +192,11 @@ class UpdateManager(
                 )
                 targetApkSha256 = pkg.apkSha256
 
-                // Check for delta patch from current version / base hash
+                // Check for direct delta patch from current version / base hash
                 val patch = pkg.patches.find {
                     it.fromSha256.equals(baseSha256, ignoreCase = true) ||
-                        it.fromVersion.equals(currentVersionName, ignoreCase = true)
+                        it.fromVersion.equals(currentVersionName, ignoreCase = true) ||
+                        normalizeVersion(it.fromVersion).equals(normalizeVersion(currentVersionName), ignoreCase = true)
                 }
                 if (patch != null) {
                     deltaPatchAsset = ReleaseAsset(
@@ -149,8 +206,15 @@ class UpdateManager(
                         contentType = "application/octet-stream",
                     )
                     patchSha256 = patch.patchSha256
-                } else {
-                    fallbackReason = "No delta patch available for base version $currentVersionName"
+                    patchChain = listOf(
+                        PatchStep(
+                            fromVersion = patch.fromVersion,
+                            toVersion = manifest.versionName,
+                            patchAsset = deltaPatchAsset,
+                            patchSha256 = patch.patchSha256,
+                            expectedTargetSha256 = pkg.apkSha256,
+                        )
+                    )
                 }
             }
         }
@@ -164,15 +228,55 @@ class UpdateManager(
         }
 
         if (deltaPatchAsset == null) {
-            deltaPatchAsset = findMatchingPatchAsset(release.assets, flavor, primaryAbi, currentVersionName)
-            if (deltaPatchAsset != null) {
-                patchSha256 = sha256Map[deltaPatchAsset.name]
-            } else if (fallbackReason == null) {
-                fallbackReason = "No matching .patch found for version $currentVersionName ($primaryAbi)"
+            val directPatch = findMatchingPatchAsset(release.assets, flavor, primaryAbi, currentVersionName)
+            if (directPatch != null) {
+                deltaPatchAsset = directPatch
+                patchSha256 = sha256Map[directPatch.name]
+                patchChain = listOf(
+                    PatchStep(
+                        fromVersion = currentVersionName,
+                        toVersion = release.versionName,
+                        patchAsset = directPatch,
+                        patchSha256 = patchSha256 ?: "",
+                        expectedTargetSha256 = targetApkSha256 ?: "",
+                    )
+                )
             }
         }
 
-        val canUseDelta = deltaPatchAsset != null
+        // 4. Resolve multi-hop patch chain if direct single-hop patch was not found
+        if (patchChain.isEmpty()) {
+            val manifestsList = listOfNotNull(manifest)
+            val resolvedChain = resolveMultiHopPatchChain(
+                startVersion = currentVersionName,
+                targetVersion = release.versionName,
+                releases = releases,
+                manifests = manifestsList,
+                flavor = flavor,
+                abi = primaryAbi,
+                sha256Map = sha256Map,
+            )
+            if (!resolvedChain.isNullOrEmpty()) {
+                patchChain = resolvedChain
+                val totalPatchSize = patchChain.sumOf { it.patchAsset.sizeBytes }
+                deltaPatchAsset = if (patchChain.size == 1) {
+                    patchChain[0].patchAsset
+                } else {
+                    ReleaseAsset(
+                        name = "patch-chain-${patchChain.first().fromVersion}-to-${patchChain.last().toVersion}.patch",
+                        downloadUrl = patchChain.first().patchAsset.downloadUrl,
+                        sizeBytes = totalPatchSize,
+                        contentType = "application/octet-stream",
+                    )
+                }
+                patchSha256 = patchChain.last().patchSha256
+                fallbackReason = null
+            } else if (fallbackReason == null) {
+                fallbackReason = "No delta patch or multi-hop chain found for version $currentVersionName ($primaryAbi)"
+            }
+        }
+
+        val canUseDelta = patchChain.isNotEmpty() && deltaPatchAsset != null
 
         UpdateCheckResult(
             isUpdateAvailable = true,
@@ -190,6 +294,7 @@ class UpdateManager(
             targetApkSha256 = targetApkSha256,
             patchSha256 = patchSha256,
             fallbackReason = fallbackReason,
+            patchChain = patchChain,
         )
     }
 
@@ -272,6 +377,105 @@ class UpdateManager(
     }
 
     /**
+     * Sequentially downloads intermediate patches, verifies patch sha256, applies bspatch,
+     * and verifies step APK sha256 up to the final target APK.
+     */
+    suspend fun applyDeltaPatchChain(
+        chain: List<PatchStep>,
+        finalTargetApkFile: File,
+        onProgress: ((stepIndex: Int, totalSteps: Int, stepBytesWritten: Long, stepTotalBytes: Long) -> Unit)? = null,
+    ): String = withContext(Dispatchers.IO) {
+        require(chain.isNotEmpty()) { "Patch chain cannot be empty" }
+
+        val updatesDir = getUpdatesDir()
+        var currentBaseApk = getInstalledBaseApkFile()
+        require(currentBaseApk.exists()) { "Base APK does not exist: ${currentBaseApk.absolutePath}" }
+
+        val intermediateFiles = mutableListOf<File>()
+
+        try {
+            for (i in chain.indices) {
+                val step = chain[i]
+                val isFinalStep = (i == chain.lastIndex)
+
+                // 1. Download patch file and verify patch SHA-256
+                val patchFile = File(updatesDir, "chain-step-$i-${step.patchAsset.name}")
+                intermediateFiles.add(patchFile)
+                downloadAsset(
+                    asset = step.patchAsset,
+                    destinationFile = patchFile,
+                    expectedSha256 = step.patchSha256.takeIf { it.isNotBlank() },
+                )
+
+                // 2. Output APK destination for this step
+                val stepTargetApk = if (isFinalStep) {
+                    finalTargetApkFile
+                } else {
+                    val tempApk = File(updatesDir, "chain-intermediate-$i-${step.toVersion}.apk")
+                    intermediateFiles.add(tempApk)
+                    tempApk
+                }
+
+                // 3. Apply bspatch
+                val computedSha = BspatchEngine.patch(
+                    baseApkFile = currentBaseApk,
+                    patchFile = patchFile,
+                    targetApkFile = stepTargetApk,
+                    expectedTargetSha256 = step.expectedTargetSha256.takeIf { it.isNotBlank() },
+                    onProgress = { written, total ->
+                        onProgress?.invoke(i + 1, chain.size, written, total)
+                    },
+                )
+
+                // 4. Verify step APK SHA-256
+                if (step.expectedTargetSha256.isNotBlank() && !step.expectedTargetSha256.equals(computedSha, ignoreCase = true)) {
+                    throw ChecksumMismatchException(step.expectedTargetSha256, computedSha)
+                }
+
+                // Advance base APK to the newly created intermediate target
+                currentBaseApk = stepTargetApk
+            }
+
+            computeSha256(finalTargetApkFile)
+        } finally {
+            for (f in intermediateFiles) {
+                if (f != finalTargetApkFile && f.exists()) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
+
+
+    /**
+     * Applies a developer-provided custom local patch file directly to the installed base APK.
+     *
+     * @param patchFile Local BSDIFF40 patch file.
+     * @param targetApkFile Output destination for the reconstructed APK.
+     * @param expectedTargetSha256 Optional expected SHA-256 hash of the reconstructed APK.
+     * @param onProgress Optional callback receiving (bytesWritten, totalBytes).
+     * @return Computed SHA-256 checksum of the target APK.
+     */
+    suspend fun applyLocalPatchFile(
+        patchFile: File,
+        targetApkFile: File,
+        expectedTargetSha256: String? = null,
+        onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
+    ): String = withContext(Dispatchers.IO) {
+        require(patchFile.exists()) { "Local patch file does not exist: ${patchFile.absolutePath}" }
+        val baseApk = getInstalledBaseApkFile()
+        require(baseApk.exists()) { "Installed base APK does not exist: ${baseApk.absolutePath}" }
+        BspatchEngine.patch(
+            baseApkFile = baseApk,
+            patchFile = patchFile,
+            targetApkFile = targetApkFile,
+            expectedTargetSha256 = expectedTargetSha256,
+            onProgress = onProgress,
+        )
+    }
+
+    /**
      * Triggers the Android PackageInstaller with FileProvider to install the target APK.
      *
      * @return true if installation intent was started, false if permission to install unknown apps is required.
@@ -335,27 +539,27 @@ class UpdateManager(
 
     // ---- Internal parsing helpers -------------------------------------------------------------
 
-    private fun fetchLatestGitHubRelease(includePrereleases: Boolean = isPrereleaseChannelEnabled()): ReleaseInfo? {
+    fun fetchGitHubReleases(includePrereleases: Boolean = isPrereleaseChannelEnabled()): List<ReleaseInfo> {
         val listRequest = Request.Builder()
             .url(RELEASES_LIST_API_URL)
             .header("Accept", "application/vnd.github.v3+json")
             .header("User-Agent", "Gaku-Updater/${BuildConfig.VERSION_NAME}")
             .build()
 
-        val listRelease = try {
+        val listReleases = try {
             httpClient.newCall(listRequest).execute().use { response ->
                 if (response.isSuccessful) {
                     val body = response.body?.string()
                     if (!body.isNullOrBlank()) {
-                        parseGitHubReleasesListJson(body, includePrereleases)
-                    } else null
-                } else null
+                        parseGitHubReleases(body, includePrereleases)
+                    } else emptyList()
+                } else emptyList()
             }
         } catch (e: Exception) {
-            null
+            emptyList()
         }
 
-        if (listRelease != null) return listRelease
+        if (listReleases.isNotEmpty()) return listReleases
 
         // Fallback to /releases/latest if list query was empty or rate-limited
         val latestRequest = Request.Builder()
@@ -364,15 +568,23 @@ class UpdateManager(
             .header("User-Agent", "Gaku-Updater/${BuildConfig.VERSION_NAME}")
             .build()
 
-        return try {
+        val single = try {
             httpClient.newCall(latestRequest).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                parseGitHubReleaseJson(body)
+                if (!response.isSuccessful) null
+                else {
+                    val body = response.body?.string()
+                    if (!body.isNullOrBlank()) parseGitHubReleaseJson(body) else null
+                }
             }
         } catch (e: Exception) {
             null
         }
+
+        return if (single != null) listOf(single) else emptyList()
+    }
+
+    private fun fetchLatestGitHubRelease(includePrereleases: Boolean = isPrereleaseChannelEnabled()): ReleaseInfo? {
+        return fetchGitHubReleases(includePrereleases).firstOrNull()
     }
 
     private fun fetchFallbackManifestRelease(): ReleaseInfo? {
@@ -471,6 +683,8 @@ class UpdateManager(
         } else null
     }
 
+    fun splitTopLevelJsonObjects(jsonStr: String): List<String> = Companion.splitTopLevelJsonObjects(jsonStr)
+
     fun findMatchingPatchAsset(
         assets: List<ReleaseAsset>,
         flavor: String,
@@ -485,58 +699,44 @@ class UpdateManager(
             val n = asset.name.lowercase(Locale.US)
             n.endsWith(".patch") &&
                 (if (isHuawei) n.contains("huawei") else !n.contains("huawei")) &&
-                n.contains(primaryAbi.lowercase(Locale.US)) &&
+                (n.contains(primaryAbi.lowercase(Locale.US)) || (!isHuawei && n.contains("universal"))) &&
                 (n.contains(cleanFrom) || n.contains(baseFrom) || n.contains("from-v$baseFrom") || n.contains("from-$baseFrom"))
         }
     }
 
-    fun parseGitHubReleaseJson(jsonStr: String): ReleaseInfo {
-        val tag = runCatching { JSONObject(jsonStr).optString("tag_name") }.getOrNull()
-            ?.takeIf { it.isNotEmpty() }
-            ?: Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
-            ?: ""
-        val title = runCatching { JSONObject(jsonStr).optString("name") }.getOrNull()
-            ?.takeIf { it.isNotEmpty() }
-            ?: Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
-            ?: tag
-        val body = runCatching { JSONObject(jsonStr).optString("body") }.getOrNull()
-            ?.takeIf { it.isNotEmpty() }
-            ?: Regex("\"body\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
-            ?: ""
-        val htmlUrl = runCatching { JSONObject(jsonStr).optString("html_url") }.getOrNull()
-            ?.takeIf { it.isNotEmpty() }
-            ?: Regex("\"html_url\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
-            ?: GITHUB_RELEASES_WEB_URL
-        val publishedAt = runCatching { JSONObject(jsonStr).optString("published_at") }.getOrNull()
-        val isPrerelease = Regex("\"prerelease\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean()
-            ?: runCatching { JSONObject(jsonStr).optBoolean("prerelease", false) }.getOrDefault(false)
-        val isDraft = Regex("\"draft\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean()
-            ?: runCatching { JSONObject(jsonStr).optBoolean("draft", false) }.getOrDefault(false)
+    /**
+     * Parses a GitHub release JSON object using native JSONObject with null safety.
+     */
+    fun parseGitHubReleaseJsonObject(obj: JSONObject): ReleaseInfo {
+        val tag = obj.optString("tag_name", "").takeIf { it.isNotBlank() && it != "null" } ?: ""
+        val title = obj.optString("name", "").takeIf { it.isNotBlank() && it != "null" } ?: tag
+        val body = obj.optString("body", "").takeIf { it != "null" } ?: ""
+        val htmlUrl = obj.optString("html_url", "").takeIf { it.isNotBlank() && it != "null" } ?: GITHUB_RELEASES_WEB_URL
+        val publishedAt = obj.optString("published_at", "").takeIf { it.isNotBlank() && it != "null" }
+        val isPrerelease = obj.optBoolean("prerelease", false)
+        val isDraft = obj.optBoolean("draft", false)
+        val author = obj.optJSONObject("author")?.optString("login", "")?.takeIf { it.isNotBlank() && it != "null" }
 
         val assets = mutableListOf<ReleaseAsset>()
-        val jsonAssets = runCatching { JSONObject(jsonStr).optJSONArray("assets") }.getOrNull()
-        if (jsonAssets != null && jsonAssets.length() > 0 && jsonAssets.optJSONObject(0)?.optString("name", "")?.isNotEmpty() == true) {
+        val jsonAssets = obj.optJSONArray("assets")
+        if (jsonAssets != null) {
             for (i in 0 until jsonAssets.length()) {
                 val a = jsonAssets.optJSONObject(i) ?: continue
+                val name = a.optString("name", "").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val downloadUrl = a.optString("browser_download_url", "").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val size = a.optLong("size", 0L)
+                val contentType = a.optString("content_type", "").takeIf { it.isNotBlank() && it != "null" }
+                val uploader = a.optJSONObject("uploader")?.optString("login", "")?.takeIf { it.isNotBlank() && it != "null" }
+
                 assets.add(
                     ReleaseAsset(
-                        name = a.optString("name", ""),
-                        downloadUrl = a.optString("browser_download_url", ""),
-                        sizeBytes = a.optLong("size", 0L),
-                        contentType = a.optString("content_type").takeIf { it.isNotEmpty() },
+                        name = name,
+                        downloadUrl = downloadUrl,
+                        sizeBytes = size,
+                        contentType = contentType,
+                        uploader = uploader,
                     )
                 )
-            }
-        } else {
-            // Regex fallback for host JVM tests where org.json stubs return empty strings
-            val assetBlocks = Regex("\\{[^{}]*\"browser_download_url\"[^{}]*\\}").findAll(jsonStr)
-            for (block in assetBlocks) {
-                val b = block.value
-                val name = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1) ?: continue
-                val url = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1) ?: continue
-                val size = Regex("\"size\"\\s*:\\s*(\\d+)").find(b)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                val ct = Regex("\"content_type\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1)
-                assets.add(ReleaseAsset(name, url, size, ct))
             }
         }
 
@@ -554,37 +754,338 @@ class UpdateManager(
             assets = assets,
             isPrerelease = isPrerelease,
             isDraft = isDraft,
+            author = author,
         )
     }
 
-    fun parseGitHubReleasesListJson(jsonStr: String, includePrereleases: Boolean): ReleaseInfo? {
+    /**
+     * Parses a GitHub Release JSON string into [ReleaseInfo] using native JSONObject with null-safety.
+     */
+    fun parseGitHubReleaseJson(jsonStr: String): ReleaseInfo {
         val trimmed = jsonStr.trim()
-        if (trimmed.startsWith("[")) {
-            val releaseBlocks = Regex("\\{[\\s\\S]*?\"tag_name\"[\\s\\S]*?\\}(?=\\s*,|\\s*\\])").findAll(trimmed).map { it.value }.toList()
-            if (releaseBlocks.isNotEmpty()) {
-                for (block in releaseBlocks) {
-                    val isDraft = Regex("\"draft\"\\s*:\\s*true").containsMatchIn(block)
-                    val isPrerelease = Regex("\"prerelease\"\\s*:\\s*true").containsMatchIn(block)
-                    if (isDraft) continue
-                    if (!includePrereleases && isPrerelease) continue
-                    return parseGitHubReleaseJson(block)
+        val jsonObject = runCatching { JSONObject(trimmed) }.getOrNull()
+        if (jsonObject != null && (jsonObject.has("tag_name") || jsonObject.has("name") || jsonObject.has("assets"))) {
+            val parsed = parseGitHubReleaseJsonObject(jsonObject)
+            if (parsed.tagName.isNotEmpty() || parsed.versionName.isNotEmpty()) {
+                return parsed
+            }
+        }
+        return parseGitHubReleaseJsonFallback(trimmed)
+    }
+
+    /**
+     * Fallback parser for host JVM unit test environments where android.jar stubs return empty strings.
+     */
+    private fun parseGitHubReleaseJsonFallback(jsonStr: String): ReleaseInfo {
+        val tag = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1) ?: ""
+        val title = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1) ?: tag
+        val body = Regex("\"body\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1) ?: ""
+        val htmlUrl = Regex("\"html_url\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1) ?: GITHUB_RELEASES_WEB_URL
+        val publishedAt = Regex("\"published_at\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
+        val isPrerelease = Regex("\"prerelease\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean() ?: false
+        val isDraft = Regex("\"draft\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean() ?: false
+        val author = Regex("\"author\"\\s*:\\s*\\{[^}]*\"login\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
+
+        val assets = mutableListOf<ReleaseAsset>()
+        val assetsArrayStr = extractAssetsJsonArray(jsonStr)
+        val assetBlocks = if (assetsArrayStr != null) {
+            splitTopLevelJsonObjects(assetsArrayStr)
+        } else emptyList()
+
+        for (b in assetBlocks) {
+            val name = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1) ?: continue
+            val url = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1) ?: continue
+            val size = Regex("\"size\"\\s*:\\s*(\\d+)").find(b)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val ct = Regex("\"content_type\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1)
+            val uploader = Regex("\"uploader\"\\s*:\\s*\\{[^}]*\"login\"\\s*:\\s*\"([^\"]+)\"").find(b)?.groupValues?.get(1)
+            assets.add(ReleaseAsset(name, url, size, ct, uploader))
+        }
+
+        val versionName = tag.removePrefix("v").substringBefore("-huawei")
+        val versionCode = parseVersionCodeFromTag(tag)
+
+        return ReleaseInfo(
+            tagName = tag,
+            versionName = versionName,
+            versionCode = versionCode,
+            title = title,
+            body = body,
+            htmlUrl = htmlUrl,
+            publishedAt = publishedAt,
+            assets = assets,
+            isPrerelease = isPrerelease,
+            isDraft = isDraft,
+            author = author,
+        )
+    }
+
+    private fun extractAssetsJsonArray(jsonStr: String): String? {
+        val assetsIdx = jsonStr.indexOf("\"assets\"")
+        if (assetsIdx == -1) return null
+        val arrayStart = jsonStr.indexOf('[', assetsIdx)
+        if (arrayStart == -1) return null
+        var depth = 0
+        var inString = false
+        var escape = false
+        for (i in arrayStart until jsonStr.length) {
+            val c = jsonStr[i]
+            if (escape) {
+                escape = false
+                continue
+            }
+            if (c == '\\' && inString) {
+                escape = true
+                continue
+            }
+            if (c == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (c == '[') depth++
+                else if (c == ']') {
+                    depth--
+                    if (depth == 0) return jsonStr.substring(arrayStart, i + 1)
                 }
             }
+        }
+        return null
+    }
 
+    /**
+     * Parses a list of releases from a JSON array using native JSONArray and bracket-depth fallback.
+     */
+    fun parseGitHubReleases(jsonStr: String, includePrereleases: Boolean = true): List<ReleaseInfo> {
+        val trimmed = jsonStr.trim()
+        val result = mutableListOf<ReleaseInfo>()
+
+        // 1. Try native JSONArray
+        if (trimmed.startsWith("[")) {
             val arr = runCatching { JSONArray(trimmed) }.getOrNull()
-            if (arr != null) {
+            if (arr != null && arr.length() > 0) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val isDraft = obj.optBoolean("draft", false)
                     val isPrerelease = obj.optBoolean("prerelease", false)
                     if (isDraft) continue
                     if (!includePrereleases && isPrerelease) continue
-                    return parseGitHubReleaseJson(obj.toString())
+                    val release = parseGitHubReleaseJsonObject(obj)
+                    if (release.tagName.isNotEmpty() || release.versionName.isNotEmpty()) {
+                        result.add(release)
+                    }
+                }
+                if (result.isNotEmpty()) return result
+            }
+        }
+
+        // 2. Safe fallback/splitter using bracket-depth counting scanner
+        val blocks = splitTopLevelJsonObjects(trimmed)
+        for (block in blocks) {
+            val rel = parseGitHubReleaseJson(block)
+            if (rel.isDraft) continue
+            if (!includePrereleases && rel.isPrerelease) continue
+            if (rel.tagName.isNotEmpty() || rel.versionName.isNotEmpty()) {
+                result.add(rel)
+            }
+        }
+
+        return result
+    }
+
+    fun parseGitHubReleasesListJson(jsonStr: String, includePrereleases: Boolean): ReleaseInfo? {
+        return parseGitHubReleases(jsonStr, includePrereleases).firstOrNull()
+    }
+
+    /**
+     * Resolves the shortest patch chain from [startVersion] to [targetVersion] using Breadth-First Search (BFS).
+     * Searches across available manifests and GitHub Releases.
+     *
+     * @param startVersion Current installed version (e.g. "3.0.0-alpha2").
+     * @param targetVersion Target release version (e.g. "3.0.0-alpha5").
+     * @param releases List of available releases.
+     * @param manifests Optional list of parsed update manifests.
+     * @param flavor App flavor ("standard" or "huawei").
+     * @param abi Device ABI architecture (e.g. "arm64-v8a", "universal").
+     * @param sha256Map Map of asset filenames to SHA-256 hashes.
+     * @return Ordered list of [PatchStep]s from start to target, or null if no valid path exists.
+     */
+    fun resolveMultiHopPatchChain(
+        startVersion: String,
+        targetVersion: String,
+        releases: List<ReleaseInfo> = emptyList(),
+        manifests: List<UpdateManifest> = emptyList(),
+        flavor: String = BuildConfig.FLAVOR,
+        abi: String = getDevicePrimaryAbi(),
+        sha256Map: Map<String, String> = emptyMap(),
+    ): List<PatchStep>? {
+        val start = normalizeVersion(startVersion)
+        val target = normalizeVersion(targetVersion)
+
+        if (start.isBlank() || target.isBlank()) return null
+        if (start.equals(target, ignoreCase = true)) return emptyList()
+
+        val isHuawei = flavor.equals("huawei", ignoreCase = true)
+        val edges = mutableListOf<PatchEdge>()
+
+        // 1. Extract edges from manifests
+        for (manifest in manifests) {
+            val toVer = normalizeVersion(manifest.versionName)
+            for (pkg in manifest.packages) {
+                val flavorMatch = pkg.flavor.equals(flavor, ignoreCase = true)
+                val abiMatch = pkg.abi.equals(abi, ignoreCase = true) || pkg.abi.equals("universal", ignoreCase = true)
+                if (!flavorMatch || !abiMatch) continue
+
+                for (patch in pkg.patches) {
+                    val fromVer = normalizeVersion(patch.fromVersion)
+                    if (fromVer.isBlank() || toVer.isBlank() || fromVer.equals(toVer, ignoreCase = true)) continue
+
+                    val asset = ReleaseAsset(
+                        name = patch.patchName,
+                        downloadUrl = patch.patchUrl,
+                        sizeBytes = patch.patchSizeBytes,
+                        contentType = "application/octet-stream",
+                    )
+                    val step = PatchStep(
+                        fromVersion = patch.fromVersion,
+                        toVersion = manifest.versionName,
+                        patchAsset = asset,
+                        patchSha256 = patch.patchSha256,
+                        expectedTargetSha256 = pkg.apkSha256,
+                    )
+                    edges.add(PatchEdge(fromVer, toVer, step))
                 }
             }
         }
-        return parseGitHubReleaseJson(trimmed)
+
+        // 2. Extract edges from releases
+        for (release in releases) {
+            val toVer = normalizeVersion(release.versionName)
+            val targetApk = findMatchingApkAsset(release.assets, flavor, abi)
+            val expectedApkSha = (if (targetApk != null) sha256Map[targetApk.name] else null) ?: ""
+
+            for (asset in release.assets) {
+                val n = asset.name.lowercase(Locale.US)
+                if (!n.endsWith(".patch")) continue
+                if (isHuawei != n.contains("huawei")) continue
+                if (!n.contains(abi.lowercase(Locale.US)) && (isHuawei || !n.contains("universal"))) continue
+
+                val fromVerRaw = extractFromVersionFromPatchName(asset.name) ?: continue
+                val fromVer = normalizeVersion(fromVerRaw)
+                if (fromVer.isBlank() || toVer.isBlank() || fromVer.equals(toVer, ignoreCase = true)) continue
+
+                val patchSha = sha256Map[asset.name] ?: ""
+                val step = PatchStep(
+                    fromVersion = fromVerRaw,
+                    toVersion = release.versionName,
+                    patchAsset = asset,
+                    patchSha256 = patchSha,
+                    expectedTargetSha256 = expectedApkSha,
+                )
+                edges.add(PatchEdge(fromVer, toVer, step))
+            }
+        }
+
+        // Build adjacency map: fromVersion -> List<PatchEdge>
+        val adjacencyMap = mutableMapOf<String, MutableList<PatchEdge>>()
+        for (edge in edges) {
+            adjacencyMap.getOrPut(edge.from) { mutableListOf() }.add(edge)
+        }
+
+        // Sort edges by patch size ascending so smaller patches are preferred
+        for (list in adjacencyMap.values) {
+            list.sortBy { it.step.patchAsset.sizeBytes }
+        }
+
+        // BFS traversal
+        val visited = mutableSetOf<String>(start)
+        val queue = ArrayDeque<Pair<String, List<PatchStep>>>()
+        queue.add(start to emptyList())
+
+        while (queue.isNotEmpty()) {
+            val (current, currentPath) = queue.removeFirst()
+            if (current.equals(target, ignoreCase = true)) {
+                return currentPath
+            }
+
+            val outgoing = adjacencyMap[current] ?: emptyList()
+            for (edge in outgoing) {
+                if (!visited.contains(edge.to)) {
+                    visited.add(edge.to)
+                    val newPath = currentPath + edge.step
+                    if (edge.to.equals(target, ignoreCase = true)) {
+                        return newPath
+                    }
+                    queue.add(edge.to to newPath)
+                }
+            }
+        }
+
+        return null
     }
+
+    fun resolveMultiHopPatchChain(
+        startVersion: String,
+        targetVersion: String,
+        releases: List<ReleaseInfo>,
+        flavor: String,
+        abi: String,
+        sha256Map: Map<String, String>,
+    ): List<PatchStep>? = resolveMultiHopPatchChain(
+        startVersion = startVersion,
+        targetVersion = targetVersion,
+        releases = releases,
+        manifests = emptyList(),
+        flavor = flavor,
+        abi = abi,
+        sha256Map = sha256Map,
+    )
+
+    fun resolveMultiHopPatchChain(
+        startVersion: String,
+        targetVersion: String,
+        manifests: List<UpdateManifest>,
+        flavor: String = BuildConfig.FLAVOR,
+        abi: String = getDevicePrimaryAbi(),
+    ): List<PatchStep>? = resolveMultiHopPatchChain(
+        startVersion = startVersion,
+        targetVersion = targetVersion,
+        releases = emptyList(),
+        manifests = manifests,
+        flavor = flavor,
+        abi = abi,
+        sha256Map = emptyMap(),
+    )
+
+    fun extractFromVersionFromPatchName(name: String): String? {
+        val lower = name.lowercase(Locale.US)
+        val match = Regex("""(?:^|[-_])from[-_]v?([0-9a-zA-Z.\-_]+?)(?:-(?:arm|x86|uni|huawei)|\.patch)""", RegexOption.IGNORE_CASE)
+            .find(lower)
+        if (match != null) {
+            val raw = match.groupValues[1]
+            val clean = raw.split("-arm")[0].split("-x86")[0].split("-uni")[0].split("-huawei")[0]
+            if (clean.isNotBlank()) return clean
+        }
+        val fallback = Regex("""from[-_]v?([0-9a-zA-Z._]+)""", RegexOption.IGNORE_CASE).find(lower)
+        return fallback?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+    }
+
+    fun normalizeVersion(version: String): String {
+        return version.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .lowercase(Locale.US)
+            .split("-arm")[0]
+            .split("-x86")[0]
+            .split("-uni")[0]
+            .split("-huawei")[0]
+            .trim()
+    }
+
+    private data class PatchEdge(
+        val from: String,
+        val to: String,
+        val step: PatchStep,
+    )
 
     private fun parseUpdateManifestJson(jsonStr: String): UpdateManifest? {
         return try {
@@ -701,7 +1202,7 @@ class UpdateManager(
     }
 
     private fun getDevicePrimaryAbi(): String {
-        return Build.SUPPORTED_ABIS.firstOrNull() ?: "universal"
+        return Build.SUPPORTED_ABIS?.firstOrNull() ?: "universal"
     }
 
     private fun computeSha256(file: File): String {

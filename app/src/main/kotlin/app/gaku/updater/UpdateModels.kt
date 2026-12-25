@@ -16,6 +16,7 @@ data class ReleaseInfo(
     val assets: List<ReleaseAsset> = emptyList(),
     val isPrerelease: Boolean = false,
     val isDraft: Boolean = false,
+    val author: String? = null,
 )
 
 /**
@@ -26,6 +27,7 @@ data class ReleaseAsset(
     val downloadUrl: String,
     val sizeBytes: Long,
     val contentType: String? = null,
+    val uploader: String? = null,
 )
 
 /**
@@ -47,6 +49,18 @@ data class UpdateCheckResult(
     val targetApkSha256: String? = null,
     val patchSha256: String? = null,
     val fallbackReason: String? = null,
+    val patchChain: List<PatchStep> = emptyList(),
+)
+
+/**
+ * A single step in a sequential patch chain across intermediate releases.
+ */
+data class PatchStep(
+    val fromVersion: String,
+    val toVersion: String,
+    val patchAsset: ReleaseAsset,
+    val patchSha256: String,
+    val expectedTargetSha256: String,
 )
 
 /**

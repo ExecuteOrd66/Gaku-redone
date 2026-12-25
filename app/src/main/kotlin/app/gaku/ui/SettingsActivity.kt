@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
@@ -50,6 +51,10 @@ class SettingsActivity : BaseActivity() {
 
     class Fragment : PreferenceFragmentCompat() {
         private val app get() = GakuApp.instance
+
+        private val pickCustomPatchLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            uri?.let { handleCustomPatchFile(it) }
+        }
 
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
             super.onViewCreated(view, savedInstanceState)
@@ -187,6 +192,11 @@ class SettingsActivity : BaseActivity() {
             }
             findPreference<Preference>("about_app_info")?.setOnPreferenceClickListener {
                 showAboutAppInfoDialog(); true
+            }
+
+            // ---- Developer & Diagnostics ----
+            findPreference<Preference>("load_custom_patch")?.setOnPreferenceClickListener {
+                pickCustomPatchLauncher.launch("*/*"); true
             }
 
             refreshDynamicSummaries()
@@ -710,7 +720,23 @@ class SettingsActivity : BaseActivity() {
                     val updatesDir = app.updateManager.getUpdatesDir()
                     val targetApk = File(updatesDir, "Gaku-v${result.latestVersionName}.apk")
 
-                    if (useDelta && result.deltaPatchAsset != null) {
+                    if (useDelta && result.canUseDelta && result.patchChain.size > 1) {
+                        activity?.runOnUiThread {
+                            progressDialog.setTitle("Applying Multi-Hop Delta Patch")
+                            progressDialog.setMessage("Downloading and applying patch chain (${result.patchChain.size} steps)…")
+                        }
+                        withContext(Dispatchers.IO) {
+                            app.updateManager.applyDeltaPatchChain(
+                                chain = result.patchChain,
+                                finalTargetApkFile = targetApk,
+                            ) { stepIndex, totalSteps, written, total ->
+                                val pct = if (total > 0) (written * 100 / total).toInt() else 0
+                                activity?.runOnUiThread {
+                                    progressDialog.setMessage("Step $stepIndex of $totalSteps: $pct% (${formatMb(written)} / ${formatMb(total)})")
+                                }
+                            }
+                        }
+                    } else if (useDelta && result.deltaPatchAsset != null) {
                         val patchFile = File(updatesDir, result.deltaPatchAsset.name)
                         withContext(Dispatchers.IO) {
                             app.updateManager.downloadAsset(
@@ -807,6 +833,66 @@ class SettingsActivity : BaseActivity() {
                 }
                 .setNegativeButton("Close", null)
                 .show()
+        }
+
+        private fun handleCustomPatchFile(uri: Uri) {
+            val progressDialog = AlertDialog.Builder(requireContext())
+                .setTitle("Applying Custom Delta Patch")
+                .setMessage("Reading patch file…")
+                .setCancelable(false)
+                .create()
+            progressDialog.show()
+
+            lifecycleScope.launch {
+                try {
+                    val updatesDir = app.updateManager.getUpdatesDir()
+                    val patchFile = File(updatesDir, "custom.patch")
+                    val targetApk = File(updatesDir, "Gaku-custom-patched.apk")
+
+                    withContext(Dispatchers.IO) {
+                        requireContext().contentResolver.openInputStream(uri)?.use { input ->
+                            patchFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        } ?: throw IllegalStateException("Could not open selected patch file")
+
+                        activity?.runOnUiThread {
+                            progressDialog.setMessage("Reconstructing APK from installed base APK + custom patch…")
+                        }
+
+                        app.updateManager.applyLocalPatchFile(
+                            patchFile = patchFile,
+                            targetApkFile = targetApk,
+                            expectedTargetSha256 = null,
+                        ) { written, total ->
+                            val pct = if (total > 0) (written * 100 / total).toInt() else 0
+                            activity?.runOnUiThread {
+                                progressDialog.setMessage("Patching APK: $pct% (${formatMb(written)} / ${formatMb(total)})")
+                            }
+                        }
+                    }
+
+                    progressDialog.dismiss()
+                    if (!isAdded) return@launch
+
+                    val installed = app.updateManager.triggerInstall(targetApk)
+                    if (!installed) {
+                        Toast.makeText(
+                            requireContext(),
+                            "Please allow installation from this source, then tap Install.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                } catch (e: Exception) {
+                    progressDialog.dismiss()
+                    if (!isAdded) return@launch
+                    AlertDialog.Builder(requireContext())
+                        .setTitle("Patch Application Failed")
+                        .setMessage("Failed to apply custom delta patch:\n${e.message}\n\nPlease verify that the patch file matches your installed version and architecture.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
         }
 
         private fun pickDeck(key: String, load: suspend () -> List<Pair<String, String>>) {

@@ -83,25 +83,37 @@ jobs:
         run: |
           TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}"
 
-          # Fetch previous release APKs for bsdiff delta generation
-          PREV_TAG=$(gh release list -R ${{ github.repository }} --limit 5 --json tagName --jq '[.[].tagName | select(. != "'"$TAG_NAME"'")][0]' || true)
-          echo "Previous release tag: $PREV_TAG"
+          # Fetch previous release APKs for bsdiff delta generation (download last 3 releases)
+          PREV_TAGS=$(gh release list -R ${{ github.repository }} --limit 10 --json tagName --jq '[.[].tagName | select(. != "'"$TAG_NAME"'")][0:3] | .[]' || true)
+          echo "Previous release tags:"
+          echo "$PREV_TAGS"
 
-          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "null" ]; then
-            mkdir -p dist/prev-release
-            if gh release download "$PREV_TAG" -R ${{ github.repository }} --pattern "*.apk" --dir dist/prev-release; then
-              echo "Downloaded previous release APKs. Generating BSDIFF delta patches..."
-              python3 tools/make_delta_patch.py \
-                --old-dir dist/prev-release \
-                --new-dir dist/release-assets \
-                --out-dir dist/release-assets \
-                --tag "$TAG_NAME"
+          mkdir -p dist/prev-all
+          for PTAG in $PREV_TAGS; do
+            if [ -n "$PTAG" ] && [ "$PTAG" != "null" ]; then
+              echo "Downloading previous APKs for $PTAG..."
+              gh release download "$PTAG" -R ${{ github.repository }} --pattern "*.apk" --dir dist/prev-all || true
             fi
+          done
+
+          if ls dist/prev-all/*.apk >/dev/null 2>&1; then
+            echo "Generating BSDIFF delta patches against previous releases..."
+            python3 tools/make_delta_patch.py \
+              --old-dir dist/prev-all \
+              --new-dir dist/release-assets \
+              --out-dir dist/release-assets \
+              --tag "$TAG_NAME"
           fi
+
+          # Stage standalone bspatch CLI binaries and scripts
+          cp dist/bspatch-aarch64 dist/release-assets/bspatch-aarch64 2>/dev/null || true
+          cp tools/bspatch.py dist/release-assets/bspatch.py 2>/dev/null || true
 
           cd dist/release-assets
           sha256sum *.apk > SHA256SUMS.txt
           ls -1 *.patch >/dev/null 2>&1 && sha256sum *.patch >> SHA256SUMS.txt || true
+          ls -1 bspatch-aarch64 >/dev/null 2>&1 && sha256sum bspatch-aarch64 >> SHA256SUMS.txt || true
+          ls -1 bspatch.py >/dev/null 2>&1 && sha256sum bspatch.py >> SHA256SUMS.txt || true
           cat SHA256SUMS.txt
 
           # Ensure release notes file exists
@@ -116,14 +128,31 @@ jobs:
       - name: Upload APKs and Delta Patches to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}
-          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }} (Permanent Signing, In-App Prerelease Channels, Fast CI)"
-          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}/RELEASE_NOTES.md
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}
+          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }} (Robust Updater, Chained Deltas, Custom Patch Engine)"
+          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}/RELEASE_NOTES.md
           prerelease: true
           files: |
             dist/release-assets/*.apk
             dist/release-assets/*.patch
             dist/release-assets/update-manifest.json
             dist/release-assets/SHA256SUMS.txt
+            dist/release-assets/bspatch-aarch64
+            dist/release-assets/bspatch.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update dist/update-manifest.json on main
+        run: |
+          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha7' }}"
+          if [ -f "dist/release-assets/update-manifest.json" ]; then
+            cp dist/release-assets/update-manifest.json dist/update-manifest.json
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git checkout main || git checkout -b main origin/main
+            git add dist/update-manifest.json
+            git commit -m "chore(updater): update dist/update-manifest.json for ${TAG_NAME} [skip ci]" || true
+            git push origin main || true
+          fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -9,6 +9,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -236,5 +238,419 @@ class UpdateManagerTest {
         assertTrue(updateManager.isVersionNewer("nightly-20261226", "nightly-20261225", 0, 0))
         assertFalse(updateManager.isVersionNewer("nightly-20261224", "nightly-20261225", 0, 0))
         assertTrue(updateManager.isVersionNewer("nightly-20261226", "3.0.0", 0, 0))
+    }
+
+    @Test
+    fun testSplitTopLevelJsonObjects() {
+        val json = """
+        [
+          {
+            "tag_name": "v3.0.0",
+            "author": { "login": "dev1" },
+            "body": "Fixed {bug} in release }",
+            "uploader": { "login": "bot" }
+          },
+          {
+            "tag_name": "v2.9.0",
+            "body": "Escaped \"quotes\" and braces { } inside string",
+            "assets": [
+              {
+                "name": "app.apk",
+                "uploader": { "login": "bot2" }
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+        val objects = updateManager.splitTopLevelJsonObjects(json)
+        assertEquals(2, objects.size)
+        assertTrue(objects[0].contains("\"tag_name\": \"v3.0.0\""))
+        assertTrue(objects[0].contains("\"login\": \"bot\""))
+        assertTrue(objects[0].contains("\"body\": \"Fixed {bug} in release }\""))
+
+        assertTrue(objects[1].contains("\"tag_name\": \"v2.9.0\""))
+        assertTrue(objects[1].contains("\"uploader\": { \"login\": \"bot2\" }"))
+    }
+
+    @Test
+    fun testParseGitHubReleasesListJsonWithNestedUploader() {
+        val json = """
+        [
+          {
+            "tag_name": "v3.0.0-alpha6",
+            "name": "Gaku v3.0.0-alpha6",
+            "author": {
+              "login": "ExecuteOrd66",
+              "id": 12345
+            },
+            "prerelease": false,
+            "draft": false,
+            "body": "Alpha 6 release with full uploader objects",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha6",
+            "assets": [
+              {
+                "name": "Gaku-v3.0.0-alpha6-arm64-v8a.apk",
+                "browser_download_url": "https://example.com/Gaku-v3.0.0-alpha6-arm64-v8a.apk",
+                "size": 65000000,
+                "content_type": "application/vnd.android.package-archive",
+                "uploader": {
+                  "login": "github-actions[bot]",
+                  "id": 999
+                }
+              },
+              {
+                "name": "Gaku-v3.0.0-alpha6-from-v3.0.0-alpha5-arm64-v8a.patch",
+                "browser_download_url": "https://example.com/patch.patch",
+                "size": 1500000,
+                "content_type": "application/octet-stream",
+                "uploader": {
+                  "login": "github-actions[bot]",
+                  "id": 999
+                }
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+        val release = updateManager.parseGitHubReleasesListJson(json, includePrereleases = false)
+        assertNotNull(release)
+        assertEquals("v3.0.0-alpha6", release?.tagName)
+        assertEquals("3.0.0-alpha6", release?.versionName)
+        assertEquals(2, release?.assets?.size)
+        assertEquals("Gaku-v3.0.0-alpha6-arm64-v8a.apk", release?.assets?.get(0)?.name)
+        assertEquals("github-actions[bot]", release?.assets?.get(0)?.uploader)
+        assertEquals("github-actions[bot]", release?.assets?.get(1)?.uploader)
+        assertEquals("ExecuteOrd66", release?.author)
+    }
+
+    @Test
+    fun testResolveMultiHopPatchChainSingleHop() {
+        val rel5 = ReleaseInfo(
+            tagName = "v3.0.0-alpha5",
+            versionName = "3.0.0-alpha5",
+            versionCode = 205,
+            title = "Alpha 5",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset(
+                    name = "Gaku-v3.0.0-alpha5-from-v3.0.0-alpha4-arm64-v8a.patch",
+                    downloadUrl = "https://example.com/patch5.patch",
+                    sizeBytes = 2_000_000L,
+                ),
+                ReleaseAsset(
+                    name = "Gaku-v3.0.0-alpha5-arm64-v8a.apk",
+                    downloadUrl = "https://example.com/apk5.apk",
+                    sizeBytes = 60_000_000L,
+                )
+            )
+        )
+
+        val sha256Map = mapOf(
+            "Gaku-v3.0.0-alpha5-from-v3.0.0-alpha4-arm64-v8a.patch" to "patch5hash",
+            "Gaku-v3.0.0-alpha5-arm64-v8a.apk" to "target5hash",
+        )
+
+        val chain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha4",
+            targetVersion = "3.0.0-alpha5",
+            releases = listOf(rel5),
+            flavor = "standard",
+            abi = "arm64-v8a",
+            sha256Map = sha256Map,
+        )
+
+        assertNotNull(chain)
+        assertEquals(1, chain?.size)
+        assertEquals("3.0.0-alpha4", chain?.get(0)?.fromVersion)
+        assertEquals("3.0.0-alpha5", chain?.get(0)?.toVersion)
+        assertEquals("patch5hash", chain?.get(0)?.patchSha256)
+        assertEquals("target5hash", chain?.get(0)?.expectedTargetSha256)
+    }
+
+    @Test
+    fun testResolveMultiHopPatchChainBFSShortestPath() {
+        val rel3 = ReleaseInfo(
+            tagName = "v3.0.0-alpha3",
+            versionName = "3.0.0-alpha3",
+            versionCode = 203,
+            title = "Alpha 3",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha3-from-v3.0.0-alpha2-arm64-v8a.patch", "url3", 2_000_000L),
+                ReleaseAsset("Gaku-v3.0.0-alpha3-arm64-v8a.apk", "apk3", 60_000_000L)
+            )
+        )
+        val rel4 = ReleaseInfo(
+            tagName = "v3.0.0-alpha4",
+            versionName = "3.0.0-alpha4",
+            versionCode = 204,
+            title = "Alpha 4",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha4-from-v3.0.0-alpha3-arm64-v8a.patch", "url4", 2_100_000L),
+                ReleaseAsset("Gaku-v3.0.0-alpha4-arm64-v8a.apk", "apk4", 61_000_000L)
+            )
+        )
+        val rel5 = ReleaseInfo(
+            tagName = "v3.0.0-alpha5",
+            versionName = "3.0.0-alpha5",
+            versionCode = 205,
+            title = "Alpha 5",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha5-from-v3.0.0-alpha4-arm64-v8a.patch", "url5", 1_900_000L),
+                ReleaseAsset("Gaku-v3.0.0-alpha5-arm64-v8a.apk", "apk5", 62_000_000L)
+            )
+        )
+
+        val sha256Map = mapOf(
+            "Gaku-v3.0.0-alpha3-from-v3.0.0-alpha2-arm64-v8a.patch" to "p3",
+            "Gaku-v3.0.0-alpha3-arm64-v8a.apk" to "apk3hash",
+            "Gaku-v3.0.0-alpha4-from-v3.0.0-alpha3-arm64-v8a.patch" to "p4",
+            "Gaku-v3.0.0-alpha4-arm64-v8a.apk" to "apk4hash",
+            "Gaku-v3.0.0-alpha5-from-v3.0.0-alpha4-arm64-v8a.patch" to "p5",
+            "Gaku-v3.0.0-alpha5-arm64-v8a.apk" to "apk5hash",
+        )
+
+        val chain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha2",
+            targetVersion = "3.0.0-alpha5",
+            releases = listOf(rel5, rel4, rel3),
+            flavor = "standard",
+            abi = "arm64-v8a",
+            sha256Map = sha256Map,
+        )
+
+        assertNotNull(chain)
+        assertEquals(3, chain?.size)
+        assertEquals("3.0.0-alpha2", chain?.get(0)?.fromVersion)
+        assertEquals("3.0.0-alpha3", chain?.get(0)?.toVersion)
+        assertEquals("3.0.0-alpha3", chain?.get(1)?.fromVersion)
+        assertEquals("3.0.0-alpha4", chain?.get(1)?.toVersion)
+        assertEquals("3.0.0-alpha4", chain?.get(2)?.fromVersion)
+        assertEquals("3.0.0-alpha5", chain?.get(2)?.toVersion)
+    }
+
+    @Test
+    fun testResolveMultiHopPatchChainNoPathReturnsNull() {
+        val rel3 = ReleaseInfo(
+            tagName = "v3.0.0-alpha3",
+            versionName = "3.0.0-alpha3",
+            versionCode = 203,
+            title = "Alpha 3",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha3-from-v3.0.0-alpha2-arm64-v8a.patch", "url3", 2_000_000L),
+            )
+        )
+
+        // Missing step from alpha3 to alpha5
+        val rel5 = ReleaseInfo(
+            tagName = "v3.0.0-alpha5",
+            versionName = "3.0.0-alpha5",
+            versionCode = 205,
+            title = "Alpha 5",
+            body = "",
+            htmlUrl = "",
+            assets = listOf(
+                ReleaseAsset("Gaku-v3.0.0-alpha5-from-v3.0.0-alpha4-arm64-v8a.patch", "url5", 1_900_000L),
+            )
+        )
+
+        val chain = updateManager.resolveMultiHopPatchChain(
+            startVersion = "3.0.0-alpha2",
+            targetVersion = "3.0.0-alpha5",
+            releases = listOf(rel5, rel3),
+            flavor = "standard",
+            abi = "arm64-v8a",
+        )
+
+        assertNull("Chain should be null when graph is disconnected", chain)
+    }
+
+    @Test
+    fun testApplyLocalPatchFile() = kotlinx.coroutines.runBlocking {
+        val targetFile = tempFolder.newFile("local_target.apk")
+        val patchFile = tempFolder.newFile("local.patch")
+
+        // Construct synthetic target data
+        val targetData = (dummyBaseApk.readText() + "_MODIFIED_CUSTOM_PATCH").toByteArray(Charsets.UTF_8)
+        targetFile.writeBytes(targetData)
+
+        // Generate bsdiff patch
+        val process = ProcessBuilder("bsdiff", dummyBaseApk.absolutePath, targetFile.absolutePath, patchFile.absolutePath)
+            .redirectErrorStream(true)
+            .start()
+        val exitCode = process.waitFor()
+        assertEquals(0, exitCode)
+
+        targetFile.delete()
+
+        val expectedSha = MessageDigest.getInstance("SHA-256").digest(targetData).joinToString("") { "%02x".format(it) }
+
+        val computedSha = updateManager.applyLocalPatchFile(
+            patchFile = patchFile,
+            targetApkFile = targetFile,
+            expectedTargetSha256 = expectedSha,
+        )
+
+        assertEquals(expectedSha, computedSha)
+        assertEquals(String(targetData), targetFile.readText())
+    }
+
+    @Test
+    fun testApplyDeltaPatchChainSequential() = kotlinx.coroutines.runBlocking {
+        // Step 1: Base (dummyBaseApk: v1) -> v2
+        val v2Data = (dummyBaseApk.readText() + "_V2").toByteArray(Charsets.UTF_8)
+        val v2File = tempFolder.newFile("v2.apk").apply { writeBytes(v2Data) }
+        val patch1File = tempFolder.newFile("patch1.patch")
+        ProcessBuilder("bsdiff", dummyBaseApk.absolutePath, v2File.absolutePath, patch1File.absolutePath).start().waitFor()
+        val v2Sha = MessageDigest.getInstance("SHA-256").digest(v2Data).joinToString("") { "%02x".format(it) }
+        val p1Sha = MessageDigest.getInstance("SHA-256").digest(patch1File.readBytes()).joinToString("") { "%02x".format(it) }
+
+        // Step 2: v2 -> v3
+        val v3Data = (String(v2Data) + "_V3").toByteArray(Charsets.UTF_8)
+        val v3File = tempFolder.newFile("v3.apk").apply { writeBytes(v3Data) }
+        val patch2File = tempFolder.newFile("patch2.patch")
+        ProcessBuilder("bsdiff", v2File.absolutePath, v3File.absolutePath, patch2File.absolutePath).start().waitFor()
+        val v3Sha = MessageDigest.getInstance("SHA-256").digest(v3Data).joinToString("") { "%02x".format(it) }
+        val p2Sha = MessageDigest.getInstance("SHA-256").digest(patch2File.readBytes()).joinToString("") { "%02x".format(it) }
+
+        // Enqueue downloads on mock server
+        mockServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(okio.Buffer().write(patch1File.readBytes()))
+        )
+        mockServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(okio.Buffer().write(patch2File.readBytes()))
+        )
+
+        val step1 = PatchStep(
+            fromVersion = "v1",
+            toVersion = "v2",
+            patchAsset = ReleaseAsset("p1.patch", mockServer.url("/p1.patch").toString(), patch1File.length()),
+            patchSha256 = p1Sha,
+            expectedTargetSha256 = v2Sha,
+        )
+        val step2 = PatchStep(
+            fromVersion = "v2",
+            toVersion = "v3",
+            patchAsset = ReleaseAsset("p2.patch", mockServer.url("/p2.patch").toString(), patch2File.length()),
+            patchSha256 = p2Sha,
+            expectedTargetSha256 = v3Sha,
+        )
+
+        val finalTargetFile = tempFolder.newFile("final_v3.apk").apply { delete() }
+
+        var lastStepReported = 0
+        val finalSha = updateManager.applyDeltaPatchChain(
+            chain = listOf(step1, step2),
+            finalTargetApkFile = finalTargetFile,
+        ) { stepIndex, totalSteps, _, _ ->
+            lastStepReported = stepIndex
+            assertEquals(2, totalSteps)
+        }
+
+        assertEquals(v3Sha, finalSha)
+        assertEquals(String(v3Data), finalTargetFile.readText())
+        assertEquals(2, lastStepReported)
+    }
+
+    @Test
+    fun testCheckForUpdatesMultiHopChain() = kotlinx.coroutines.runBlocking {
+        val interceptingClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val newUrl = original.url.newBuilder()
+                    .scheme("http")
+                    .host(mockServer.hostName)
+                    .port(mockServer.port)
+                    .build()
+                chain.proceed(original.newBuilder().url(newUrl).build())
+            }
+            .build()
+
+        val customUpdateManager = UpdateManager(
+            context = dummyContext,
+            httpClient = interceptingClient,
+        )
+
+        val currentVer = app.gaku.BuildConfig.VERSION_NAME
+        val releasesJson = """
+        [
+          {
+            "tag_name": "v3.0.0-alpha9",
+            "name": "Gaku v3.0.0-alpha9",
+            "prerelease": true,
+            "draft": false,
+            "body": "Alpha 9",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha9",
+            "assets": [
+              {
+                "name": "Gaku-v3.0.0-alpha9-universal.apk",
+                "browser_download_url": "https://example.com/apk9.apk",
+                "size": 65000000,
+                "content_type": "application/vnd.android.package-archive"
+              },
+              {
+                "name": "Gaku-v3.0.0-alpha9-from-v3.0.0-alpha8-universal.patch",
+                "browser_download_url": "https://example.com/p9.patch",
+                "size": 1200000,
+                "content_type": "application/octet-stream"
+              }
+            ]
+          },
+          {
+            "tag_name": "v3.0.0-alpha8",
+            "name": "Gaku v3.0.0-alpha8",
+            "prerelease": true,
+            "draft": false,
+            "body": "Alpha 8",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha8",
+            "assets": [
+              {
+                "name": "Gaku-v3.0.0-alpha8-universal.apk",
+                "browser_download_url": "https://example.com/apk8.apk",
+                "size": 64000000,
+                "content_type": "application/vnd.android.package-archive"
+              },
+              {
+                "name": "Gaku-v3.0.0-alpha8-from-v${currentVer}-universal.patch",
+                "browser_download_url": "https://example.com/p8.patch",
+                "size": 1100000,
+                "content_type": "application/octet-stream"
+              }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+        mockServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(releasesJson)
+        )
+
+        val result = customUpdateManager.checkForUpdates(includePrereleases = true)
+        assertTrue("Update should be available", result.isUpdateAvailable)
+        assertEquals("3.0.0-alpha9", result.latestVersionName)
+        assertTrue("Should be able to use delta", result.canUseDelta)
+        assertNotNull("Delta asset should not be null", result.deltaPatchAsset)
+        assertEquals(2, result.patchChain.size)
+        assertEquals(currentVer, result.patchChain[0].fromVersion)
+        assertEquals("3.0.0-alpha8", result.patchChain[0].toVersion)
+        assertEquals("3.0.0-alpha8", result.patchChain[1].fromVersion)
+        assertEquals("3.0.0-alpha9", result.patchChain[1].toVersion)
+        assertEquals(2300000L, result.deltaPatchAsset?.sizeBytes)
     }
 }

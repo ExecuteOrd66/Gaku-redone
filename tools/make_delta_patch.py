@@ -287,7 +287,7 @@ def batch_generate_patches(
     old_map = {}
     for apk in old_apks:
         abi, flavor = extract_abi_and_flavor(apk.name)
-        old_map[(flavor, abi)] = apk
+        old_map.setdefault((flavor, abi), []).append(apk)
 
     manifest_packages = []
     sha256_lines = []
@@ -301,8 +301,8 @@ def batch_generate_patches(
         sha256_lines.append(f"{new_sha}  {new_apk.name}")
 
         patches = []
-        old_match = old_map.get((flavor, abi))
-        if old_match:
+        old_matches = old_map.get((flavor, abi), [])
+        for old_match in old_matches:
             old_version_match = re.search(r"v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)", old_match.name)
             old_ver_str = old_version_match.group(1) if old_version_match else "base"
             clean_ver = old_ver_str.split("-arm")[0].split("-x86")[0].split("-uni")[0].split("-huawei")[0]

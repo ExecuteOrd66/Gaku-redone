@@ -129,4 +129,12 @@
             app:summary="Gaku-redone · zero-GMS"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
+
+    <PreferenceCategory app:title="Developer &amp; Diagnostics" app:iconSpaceReserved="false">
+        <Preference
+            app:key="load_custom_patch"
+            app:title="Apply Custom Delta Patch"
+            app:summary="Select a local .patch file to reconstruct and install APK from installed base"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
 </PreferenceScreen>

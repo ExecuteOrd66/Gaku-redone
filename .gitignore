@@ -21,6 +21,8 @@ qa_artifacts/
 # Packaged APK outputs (distributed via GitHub Releases; keep dist/APK_GUIDE.md & dist/SHA256SUMS.txt)
 dist/**/*.apk
 dist/*.apk
+dist/*.patch
+dist/bspatch*
 *.apk
 
 # Local tool caches, venvs, and host-compiled build artifacts
