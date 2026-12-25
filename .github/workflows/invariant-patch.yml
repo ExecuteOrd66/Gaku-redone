@@ -1,0 +1,68 @@
+name: Build & Upload Invariant Delta Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_tag:
+        description: 'Baseline release tag (e.g. v3.0.0-alpha7)'
+        required: true
+        default: 'v3.0.0-alpha7'
+        type: string
+      to_tag:
+        description: 'Target release tag (e.g. v3.0.0-alpha8)'
+        required: true
+        default: 'v3.0.0-alpha8'
+        type: string
+      abi:
+        description: 'Target ABI / flavor suffix (e.g. arm64-v8a, universal, huawei-arm64-v8a)'
+        required: true
+        default: 'arm64-v8a'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  invariant-patch:
+    name: Build & Upload Invariant Patch (${{ inputs.from_tag }} -> ${{ inputs.to_tag }}, ${{ inputs.abi }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install bsdiff
+        run: sudo apt-get update && sudo apt-get install -y bsdiff
+
+      - name: Download APKs, Generate & Upload Invariant Patch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FROM_TAG: ${{ inputs.from_tag }}
+          TO_TAG: ${{ inputs.to_tag }}
+          ABI: ${{ inputs.abi }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="/tmp/invariant-patch"
+          mkdir -p "$WORK_DIR"
+
+          OLD_APK="Gaku-${FROM_TAG}-${ABI}.apk"
+          NEW_APK="Gaku-${TO_TAG}-${ABI}.apk"
+          PATCH_NAME="Gaku-${TO_TAG}-from-${FROM_TAG#v}-local-${ABI}.patch"
+
+          echo "Downloading ${OLD_APK} from ${FROM_TAG}..."
+          gh release download "${FROM_TAG}" -R "${{ github.repository }}" \
+            --pattern "${OLD_APK}" --dir "${WORK_DIR}" --clobber
+
+          echo "Downloading ${NEW_APK} from ${TO_TAG}..."
+          gh release download "${TO_TAG}" -R "${{ github.repository }}" \
+            --pattern "${NEW_APK}" --dir "${WORK_DIR}" --clobber
+
+          python3 tools/make_invariant_patch.py \
+            --old "${WORK_DIR}/${OLD_APK}" \
+            --new "${WORK_DIR}/${NEW_APK}" \
+            --out "${WORK_DIR}/${PATCH_NAME}"
+
+          stat -c '%s %n' "${WORK_DIR}/${PATCH_NAME}"
+          sha256sum "${WORK_DIR}/${PATCH_NAME}"
+
+          gh release upload "${TO_TAG}" "${WORK_DIR}/${PATCH_NAME}" \
+            -R "${{ github.repository }}" --clobber
