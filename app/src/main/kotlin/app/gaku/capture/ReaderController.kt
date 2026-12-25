@@ -29,11 +29,14 @@ import app.gaku.overlay.CaptureListener
 import app.gaku.overlay.CaptureWindow
 import app.gaku.overlay.EditWindow
 import app.gaku.overlay.HeliumSheetView
+import app.gaku.overlay.JoyconBubble
+import app.gaku.overlay.JoyconBubbleCallbacks
 import app.gaku.overlay.Overlay
 import app.gaku.overlay.OverlayChar
 import app.gaku.overlay.OverlayToolbar
 import app.gaku.overlay.OverlayToolbarCallbacks
 import app.gaku.overlay.OverlayWord
+import app.gaku.overlay.RasterPitchRecolorEngine
 import app.gaku.overlay.PresetBar
 import app.gaku.overlay.Scrim
 import app.gaku.overlay.SessionLogDrawer
@@ -106,6 +109,13 @@ class ReaderController(
         onDismissed = { updatePopupPause() },
     )
     private val toolbar = OverlayToolbar(ctx, this)
+    private val joycon = JoyconBubble(ctx, settings, object : JoyconBubbleCallbacks {
+        override fun onStepLine(delta: Int) = window.stepActiveLine(delta)
+        override fun onStepWord(delta: Int) = window.stepActiveWord(delta)
+        override fun onLookupFocusedWord() {
+            window.getFocusedWord()?.let { onWordTap(it) }
+        }
+    })
     private val presets = PresetBar(
         ctx = ctx,
         onPreset = { w, h -> window.applyPreset(w, h) },
@@ -156,6 +166,7 @@ class ReaderController(
                 if (!settings.hidden) {
                     window.show()
                     refreshToolbar()
+                    refreshJoycon()
                 }
             }
         }
@@ -166,6 +177,7 @@ class ReaderController(
             window.post {
                 updateCachedGeometry()
                 refreshToolbar()
+                refreshJoycon()
             }
         }
         capturerProvider()?.frameObserver = { img -> onCaptureFrame(img) }
@@ -225,12 +237,23 @@ class ReaderController(
         }
     }
 
+    private fun refreshJoycon() {
+        if (!settings.joyconEnabled || settings.hidden || window.suppressed) {
+            joycon.hide()
+            return
+        }
+        joycon.show()
+        val lines = window.getLines()
+        joycon.updateLines(lines.size, window.getActiveLinePosition(), window.words.any { it.vertical })
+    }
+
     fun setHidden(h: Boolean) {
         settings.hidden = h
         autoRescan.setPauseReason(RescanPauseReason.HIDDEN, h)
         if (h) {
             dismissAll()
             toolbar.hide()
+            joycon.hide()
             window.hide()
             app.tts.stop()
             app.tts.resetAutoSpeakDedup()
@@ -239,6 +262,7 @@ class ReaderController(
             window.post {
                 updateCachedGeometry()
                 refreshToolbar()
+                refreshJoycon()
             }
         }
         onStateChanged()
@@ -287,6 +311,7 @@ class ReaderController(
         window.post {
             updateCachedGeometry()
             refreshToolbar()
+            refreshJoycon()
         }
     }
 
@@ -300,6 +325,7 @@ class ReaderController(
         scope.cancel()
         dismissAll()
         toolbar.hide()
+        joycon.hide()
         window.hide()
     }
 
@@ -582,8 +608,10 @@ class ReaderController(
             val st = app.immersion.effectiveState(w)
             val is1T = comp.isOneTarget && oneTargetLemma != null && w.lemma.ifEmpty { w.surface } == oneTargetLemma
 
-            val wordWithPitch = if (w.pitchAccents.isEmpty() && w.reading.isNotEmpty()) {
-                val queried = runCatching { app.dictionary.pitch(w.lemma, w.reading) }.getOrDefault(emptyList())
+            val term = w.lemma.ifEmpty { w.surface }
+            val rd = w.reading.ifEmpty { term }
+            val wordWithPitch = if (w.pitchAccents.isEmpty()) {
+                val queried = runCatching { app.dictionary.pitch(term, rd) }.getOrDefault(emptyList())
                 if (queried.isNotEmpty()) w.copy(pitchAccents = queried) else w
             } else {
                 w
@@ -603,7 +631,19 @@ class ReaderController(
         val chars = r.lines.flatMapIndexed { li, l ->
             l.chars.mapIndexed { ci, c -> OverlayChar(li, ci, localBox(c.box), c.prob < thr && c.candidates.size > 1, c.correctedBy != null) }
         }
-        window.setContent(words, chars)
+        val recoloredBmp = if (settings.experimentalRasterPitchRecolor && lastCropBitmap != null && !lastCropBitmap!!.isRecycled) {
+            RasterPitchRecolorEngine.generateOverlay(
+                cropBmp = lastCropBitmap!!,
+                words = words,
+                cropOrigin = cropOrigin,
+                cropViewRect = cropViewRect,
+                scale = scale,
+            )
+        } else null
+
+        window.setContent(words, chars, recoloredBmp, lastCropBitmap)
+        val lines = window.getLines()
+        joycon.updateLines(lines.size, window.getActiveLinePosition(), words.any { it.vertical })
     }
 
     private fun sentenceFor(w: ParsedWord): String = contextFor(w)?.sentence.orEmpty().ifBlank { parsed?.text.orEmpty() }
@@ -650,7 +690,7 @@ class ReaderController(
             app.tts.stop()
             return
         }
-        val text = ocr?.text?.trim().orEmpty()
+        val text = parsed?.text?.ifBlank { ocr?.text }?.trim().orEmpty()
         if (text.isNotEmpty()) {
             speakNow(text)
         } else {
@@ -858,11 +898,8 @@ class ReaderController(
     }
 
     override fun onSpeak(word: ParsedWord, speakSentence: Boolean) {
-        val text = if (speakSentence) {
-            sentenceFor(word).ifBlank { word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } } }
-        } else {
-            word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } }
-        }
+        val sent = sentenceFor(word).ifBlank { parsed?.text.orEmpty().ifBlank { ocr?.text.orEmpty() } }
+        val text = sent.ifBlank { word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } } }
         speakNow(text)
     }
 

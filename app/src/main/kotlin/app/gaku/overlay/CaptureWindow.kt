@@ -3,6 +3,7 @@ package app.gaku.overlay
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
@@ -16,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import app.gaku.FuriganaMode
 import app.gaku.Settings
+import app.gaku.cards.Hatsuon
 import app.gaku.engine.ImmersionState
 import app.gaku.model.Box
 import app.gaku.model.Kana
@@ -104,51 +106,10 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         }
     }
 
-    // Joycon & Word Cursor Navigation
-    private var joyconCenterX = 0f
-    private var joyconCenterY = 0f
-    private val joyconRadius = context.dp(26f) // 52dp diameter
-    private val joyconTouchReach = joyconRadius + context.dp(14f)
-    private var joyconTouching = false
-    private var joyconDownX = 0f
-    private var joyconDownY = 0f
-    private var joyconPuckX = 0f
-    private var joyconPuckY = 0f
-    private var joyconDragTotal = 0f
-    private var joyconStepAccumulatorY = 0f
-    private var joyconStepAccumulatorX = 0f
+    // Raster text pitch accent recoloring layer
+    private var rasterRecolorBitmap: Bitmap? = null
+    var backgroundBitmap: Bitmap? = null
 
-    // Joycon Paints
-    private val joyconBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0x44101423 // dark translucent glass
-    }
-    private val joyconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = context.dp(1.2f)
-        color = 0x60FFFFFF
-    }
-    private val joyconPuckPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0x883949AB.toInt() // indigo puck fill
-    }
-    private val joyconPuckStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = context.dp(1.2f)
-        color = 0xAAFFFFFF.toInt()
-    }
-    private val joyconTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xDDFFFFFF.toInt()
-        textSize = context.dp(9f)
-        typeface = Typeface.DEFAULT_BOLD
-        textAlign = Paint.Align.CENTER
-    }
-    private val joyconSmallTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xDDFFFFFF.toInt()
-        textSize = context.dp(7.5f)
-        typeface = Typeface.DEFAULT_BOLD
-        textAlign = Paint.Align.CENTER
-    }
     private val cursorBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x2E3949AB // subtle cursor fill
@@ -202,6 +163,12 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             invalidate()
         }
+    }
+
+    fun getActiveLinePosition(): Int {
+        val lines = getLines()
+        val pos = lines.indexOf(activeLineIndex)
+        return if (pos >= 0) pos + 1 else 1
     }
 
     private val lowConf = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -310,9 +277,19 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         invalidate()
     }
 
-    fun setContent(words: List<OverlayWord>, chars: List<OverlayChar>) {
+    fun setContent(
+        words: List<OverlayWord>,
+        chars: List<OverlayChar>,
+        recolorBmp: Bitmap? = null,
+        backgroundBmp: Bitmap? = null,
+    ) {
         this.words = words
         this.chars = chars
+        if (this.rasterRecolorBitmap !== recolorBmp) {
+            this.rasterRecolorBitmap?.let { if (!it.isRecycled) it.recycle() }
+        }
+        this.rasterRecolorBitmap = recolorBmp
+        this.backgroundBitmap = backgroundBmp
         this.wordRubySegments = words.map { ow ->
             if (ow.word.reading.isNotEmpty() && Kana.hasKanji(ow.word.surface)) {
                 RubyAligner.align(ow.word.surface, ow.word.lemma, ow.word.reading, ow.word.pitchAccents, dark = true)
@@ -354,7 +331,12 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         invalidate()
     }
 
-    fun clearContent() = setContent(emptyList(), emptyList())
+    fun clearContent() {
+        rasterRecolorBitmap?.let { if (!it.isRecycled) it.recycle() }
+        rasterRecolorBitmap = null
+        backgroundBitmap = null
+        setContent(emptyList(), emptyList(), null, null)
+    }
 
     // ---------------------------------------------------------------------------------------------- drawing
 
@@ -427,9 +409,13 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
             }
         }
 
-        // Pass 1.5: Experimental raster text pitch accent recoloring with glyph shrink
+        // Pass 1.5: Experimental pure raster text pitch accent recoloring on captured pixels
         if (settings.experimentalRasterPitchRecolor) {
-            RubyAligner.drawRasterPitchRecoloring(canvas, words, furiTextPaint)
+            rasterRecolorBitmap?.let { bmp ->
+                if (!bmp.isRecycled) {
+                    canvas.drawBitmap(bmp, 0f, 0f, null)
+                }
+            }
         }
 
         // Pass 1.8: Luminous cursor highlight for the active Joycon focused word
@@ -482,9 +468,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 }
             }
         }
-
-        // Pass 3: Edge-docked Virtual Joycon / Digital Scroll Wheel
-        drawJoycon(canvas, w, h)
     }
 
     private fun shouldDrawFurigana(ow: OverlayWord, mode: FuriganaMode): Boolean {
@@ -587,13 +570,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val targetTextSize = (charHeight * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
         furiTextPaint.textSize = targetTextSize
 
-        // Color ruby text and pill outline according to pitch accent category
-        val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
-        furiTextPaint.color = pColor
-        furiStrokePaint.color = if (seg.pitchColor != 0 && settings.furiganaPitchColors) {
-            (seg.pitchColor and 0x00FFFFFF) or 0x66000000
-        } else 0
-
         val tw = furiTextPaint.measureText(reading)
         val fm = furiTextPaint.fontMetrics
         val th = fm.descent - fm.ascent
@@ -638,11 +614,35 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         val right = left + pillW
         furiRect.set(left, top, right, bottom)
+
+        // Adaptive high-contrast styling via OklabContrastEngine
+        val bgStats = OklabContrastEngine.analyzeBackground(backgroundBitmap, furiRect)
+        val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
+        val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
+        val pillStyle = OklabContrastEngine.computePillStyle(
+            stats = bgStats,
+            pitchColor = pColor,
+            pitchPattern = pPattern,
+            dark = true,
+            density = context.resources.displayMetrics.density,
+        )
+
+        furiBgPaint.color = pillStyle.bgColor
+        furiStrokePaint.color = pillStyle.borderColor
+        furiStrokePaint.strokeWidth = pillStyle.borderWidth
+        furiTextPaint.color = pillStyle.textColor
+        if (pillStyle.hasHalo) {
+            furiTextPaint.setShadowLayer(pillStyle.haloRadius, 0f, 0f, pillStyle.haloColor)
+        } else {
+            furiTextPaint.clearShadowLayer()
+        }
+
         canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiBgPaint)
-        if (furiStrokePaint.color != 0) {
+        if (pillStyle.borderColor != 0) {
             canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiStrokePaint)
         }
         canvas.drawText(reading, (left + right) / 2f, bottom - padV - fm.descent, furiTextPaint)
+        furiTextPaint.clearShadowLayer()
         recordDrawnRuby(left, top, right, bottom)
     }
 
@@ -660,13 +660,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
         val charWidth = max(target.width(), context.dp(12f))
         val targetTextSize = (charWidth * settings.furiganaScale).coerceIn(context.dp(5.5f), context.dp(16f))
         furiTextPaint.textSize = targetTextSize
-
-        // Color ruby text and pill outline according to pitch accent category
-        val pColor = if (seg.pitchColor != 0 && settings.furiganaPitchColors) seg.pitchColor else Palette.NIGHT_INK
-        furiTextPaint.color = pColor
-        furiStrokePaint.color = if (seg.pitchColor != 0 && settings.furiganaPitchColors) {
-            (seg.pitchColor and 0x00FFFFFF) or 0x66000000
-        } else 0
 
         val fm = furiTextPaint.fontMetrics
         val charStep = furiTextPaint.textSize * 1.08f
@@ -715,8 +708,31 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
 
         val bottom = top + pillH
         furiRect.set(left, top, right, bottom)
+
+        // Adaptive high-contrast styling via OklabContrastEngine
+        val bgStats = OklabContrastEngine.analyzeBackground(backgroundBitmap, furiRect)
+        val pColor = if (settings.furiganaPitchColors) seg.pitchColor else 0
+        val pPattern = if (settings.furiganaPitchColors) seg.pitchPattern else Hatsuon.Pattern.UNKNOWN
+        val pillStyle = OklabContrastEngine.computePillStyle(
+            stats = bgStats,
+            pitchColor = pColor,
+            pitchPattern = pPattern,
+            dark = true,
+            density = context.resources.displayMetrics.density,
+        )
+
+        furiBgPaint.color = pillStyle.bgColor
+        furiStrokePaint.color = pillStyle.borderColor
+        furiStrokePaint.strokeWidth = pillStyle.borderWidth
+        furiTextPaint.color = pillStyle.textColor
+        if (pillStyle.hasHalo) {
+            furiTextPaint.setShadowLayer(pillStyle.haloRadius, 0f, 0f, pillStyle.haloColor)
+        } else {
+            furiTextPaint.clearShadowLayer()
+        }
+
         canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiBgPaint)
-        if (furiStrokePaint.color != 0) {
+        if (pillStyle.borderColor != 0) {
             canvas.drawRoundRect(furiRect, context.dp(3.5f), context.dp(3.5f), furiStrokePaint)
         }
 
@@ -735,51 +751,11 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 canvas.drawText(reading, i, i + 1, cx, baseline, furiTextPaint)
             }
         }
+        furiTextPaint.clearShadowLayer()
         recordDrawnRuby(left, top, right, bottom)
     }
 
-    private fun drawJoycon(canvas: Canvas, w: Float, h: Float) {
-        if (!settings.joyconEnabled) return
-        val margin = context.dp(8f)
-        val cx = if (settings.joyconEdge == "left") joyconRadius + margin else w - joyconRadius - margin
-        val cy = (h * 0.5f).coerceIn(joyconRadius + margin, h - joyconRadius - margin)
-        joyconCenterX = cx
-        joyconCenterY = cy
 
-        val alpha = if (joyconTouching) 220 else if (words.isNotEmpty()) 110 else 55
-        joyconBasePaint.alpha = (alpha * 0.5f).toInt()
-        joyconStrokePaint.alpha = alpha
-        joyconPuckPaint.alpha = (alpha * 0.85f).toInt()
-        joyconPuckStrokePaint.alpha = alpha
-        joyconTextPaint.alpha = alpha
-
-        // Base dial
-        canvas.drawCircle(cx, cy, joyconRadius, joyconBasePaint)
-        canvas.drawCircle(cx, cy, joyconRadius, joyconStrokePaint)
-
-        // Directional arrows
-        val arrOffset = joyconRadius * 0.65f
-        canvas.drawText("▲", cx, cy - arrOffset + context.dp(3f), joyconTextPaint)
-        canvas.drawText("▼", cx, cy + arrOffset + context.dp(3f), joyconTextPaint)
-        canvas.drawText("◀", cx - arrOffset, cy + context.dp(3f), joyconTextPaint)
-        canvas.drawText("▶", cx + arrOffset, cy + context.dp(3f), joyconTextPaint)
-
-        // Active line badge if multi-line text
-        val lines = getLines()
-        if (lines.size > 1) {
-            val lineNum = (lines.indexOf(activeLineIndex) + 1).coerceAtLeast(1)
-            val lineBadge = "L$lineNum/${lines.size}"
-            joyconSmallTextPaint.alpha = alpha
-            canvas.drawText(lineBadge, cx, cy - joyconRadius - context.dp(2f), joyconSmallTextPaint)
-        }
-
-        // Dynamic deflecting center puck
-        val px = cx + joyconPuckX
-        val py = cy + joyconPuckY
-        canvas.drawCircle(px, py, context.dp(9.5f), joyconPuckPaint)
-        canvas.drawCircle(px, py, context.dp(9.5f), joyconPuckStrokePaint)
-        canvas.drawText("⌖", px, py + context.dp(3f), joyconTextPaint)
-    }
 
     private fun recordDrawnRuby(left: Float, top: Float, right: Float, bottom: Float) {
         if (drawnRubyCount < rubyRectPool.size) {
@@ -848,19 +824,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 lastDownEvent?.recycle()
                 lastDownEvent = MotionEvent.obtain(e)
 
-                val joyconDist = hypot(e.x - joyconCenterX, e.y - joyconCenterY)
-                if (settings.joyconEnabled && joyconDist <= joyconTouchReach) {
-                    mode = 3 // Joycon Mode
-                    joyconTouching = true
-                    joyconDownX = e.x; joyconDownY = e.y
-                    joyconPuckX = 0f; joyconPuckY = 0f
-                    joyconDragTotal = 0f
-                    joyconStepAccumulatorY = 0f
-                    joyconStepAccumulatorX = 0f
-                    invalidate()
-                    return true
-                }
-
                 if (hypot(e.x, e.y) < touchReach) beginDrag(1, e)
                 else if (hypot(width - e.x, height - e.y) < touchReach) beginDrag(2, e)
                 else {
@@ -868,42 +831,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (mode == 3) {
-                    val dx = e.x - joyconDownX
-                    val dy = e.y - joyconDownY
-                    joyconDragTotal += hypot(e.x - lastDownX, e.y - lastDownY)
-                    lastDownX = e.x; lastDownY = e.y
-
-                    joyconPuckX = dx.coerceIn(-context.dp(12f), context.dp(12f))
-                    joyconPuckY = dy.coerceIn(-context.dp(12f), context.dp(12f))
-
-                    val isVert = words.any { it.vertical }
-                    val stepY = context.dp(18f)
-                    val stepX = context.dp(16f)
-
-                    joyconStepAccumulatorY += dy
-                    joyconDownY = e.y
-                    if (joyconStepAccumulatorY <= -stepY) {
-                        if (isVert) stepActiveWord(-1) else stepActiveLine(-1)
-                        joyconStepAccumulatorY = 0f
-                    } else if (joyconStepAccumulatorY >= stepY) {
-                        if (isVert) stepActiveWord(+1) else stepActiveLine(+1)
-                        joyconStepAccumulatorY = 0f
-                    }
-
-                    joyconStepAccumulatorX += dx
-                    joyconDownX = e.x
-                    if (joyconStepAccumulatorX >= stepX) {
-                        if (isVert) stepActiveLine(-1) else stepActiveWord(+1)
-                        joyconStepAccumulatorX = 0f
-                    } else if (joyconStepAccumulatorX <= -stepX) {
-                        if (isVert) stepActiveLine(+1) else stepActiveWord(-1)
-                        joyconStepAccumulatorX = 0f
-                    }
-                    invalidate()
-                    return true
-                }
-
                 if (hypot(e.x - lastDownX, e.y - lastDownY) > context.dp(6f)) {
                     removeCallbacks(longPressRunnable)
                 }
@@ -926,22 +853,6 @@ class CaptureWindow(context: Context, private val settings: Settings, private va
                 removeCallbacks(longPressRunnable)
                 lastDownEvent?.recycle()
                 lastDownEvent = null
-
-                if (mode == 3) {
-                    mode = 0
-                    joyconTouching = false
-                    joyconPuckX = 0f; joyconPuckY = 0f
-                    if (joyconDragTotal < context.dp(8f)) {
-                        // Instant lookup of focused word on quick tap
-                        val focused = getFocusedWord()
-                        if (focused != null) {
-                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            listener.onWordTap(focused)
-                        }
-                    }
-                    invalidate()
-                    return true
-                }
 
                 if (mode != 0) {
                     val moved = abs(e.rawX - downRawX) + abs(e.rawY - downRawY) > context.dp(6f)

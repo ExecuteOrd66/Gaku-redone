@@ -201,7 +201,9 @@ class RubyAlignerTest {
 
     @Test
     fun multiLineSpacingConstraints_preventsOverlappingLineAbove() {
-        val target = android.graphics.RectF(100f, 120f, 140f, 150f)
+        val target = android.graphics.RectF(100f, 120f, 140f, 150f).apply {
+            left = 100f; top = 120f; right = 140f; bottom = 150f
+        }
         // Line above ends at Y=115, available gap is 120 - 115 = 5px (tight!)
         val tightConstraint = SpacingConstraint(
             hasLineAbove = true,
@@ -235,12 +237,23 @@ class RubyAlignerTest {
         )
 
         // Top is clamped so it never overlaps lineAboveBottom
-        val (clampedTop, _) = RubyAligner.clampHorizontalRubyTop(
+        val (clampedTop, clampedBottom) = RubyAligner.clampHorizontalRubyTop(
             targetTop = target.top,
             pillH = 16f,
             constraint = activeConstraint,
             minMargin = 1.5f,
         )
         org.junit.Assert.assertTrue("Clamped top ($clampedTop) must be >= lineAboveBottom + margin (116.5)", clampedTop >= 116.5f)
+        org.junit.Assert.assertTrue("Clamped top ($clampedTop) must be <= bottom - margin (${clampedBottom - 1.5f})", clampedTop <= clampedBottom - 1.5f)
+
+        // Inverted space protection: when lineAboveBottom is lower than target.top, safeTop must never exceed bottom
+        val invertedConstraint = SpacingConstraint(hasLineAbove = true, lineAboveBottom = 200f, isActiveLine = true)
+        val (safeT, safeB) = RubyAligner.clampHorizontalRubyTop(
+            targetTop = target.top,
+            pillH = 16f,
+            constraint = invertedConstraint,
+            minMargin = 1.5f,
+        )
+        org.junit.Assert.assertTrue("Top ($safeT) must be <= bottom - minMargin (${safeB - 1.5f}) and never inverted", safeT <= safeB - 1.5f)
     }
 }

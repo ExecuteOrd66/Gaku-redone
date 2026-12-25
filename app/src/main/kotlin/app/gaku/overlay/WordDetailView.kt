@@ -193,9 +193,9 @@ class WordDetailView(
         audioBtn.apply {
             setPadding((g * 0.65f).toInt(), (g * 0.2f).toInt(), (g * 0.65f).toInt(), (g * 0.2f).toInt())
             background = pill(surface, hair)
-            contentDescription = "Speak word"
-            setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) } }
-            setOnLongClickListener { word?.let { actions?.onSpeak(it, speakSentence = true) }; true }
+            contentDescription = "Speak sentence context"
+            setOnClickListener { word?.let { actions?.onSpeak(it, speakSentence = true) } }
+            setOnLongClickListener { word?.let { actions?.onSpeak(it, speakSentence = false) }; true }
         }
         topBtns.addView(audioBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             marginEnd = (g * 0.35f).toInt()
@@ -342,9 +342,16 @@ class WordDetailView(
         val head = w.lemma.ifEmpty { w.surface }
         headTv.text = head
 
+        val effectiveReading = w.reading.ifEmpty { head }
+        val effectivePitches: List<Int> = if (w.pitchAccents.isNotEmpty()) {
+            w.pitchAccents
+        } else {
+            runCatching { dict?.pitch(head, effectiveReading) }.getOrNull() ?: emptyList()
+        }
+
         // Migaku pitch-accent coloring on the headword when pitch accent is known
-        val primaryPitch = w.pitchAccents.firstOrNull()?.let { a ->
-            if (w.reading.isNotEmpty()) Hatsuon.info(w.reading, a) else null
+        val primaryPitch = effectivePitches.firstOrNull()?.let { a ->
+            Hatsuon.info(effectiveReading, a)
         }
         val headColor = if (primaryPitch != null && primaryPitch.pattern != Hatsuon.Pattern.UNKNOWN) {
             CardKit.patternColor(primaryPitch.pattern, dark)
@@ -369,9 +376,9 @@ class WordDetailView(
         readingTv.visibility = if (displayedReading.isEmpty()) GONE else VISIBLE
 
         // 1. Pitch Accent Graph directly to the left of the audio button in header
-        val headerAccent = w.pitchAccents.firstOrNull()
-        if (headerAccent != null && (w.reading.isNotEmpty() || displayedReading.isNotEmpty())) {
-            val rd = w.reading.ifEmpty { displayedReading.split(" · ").firstOrNull().orEmpty() }
+        val headerAccent = effectivePitches.firstOrNull()
+        if (headerAccent != null && effectiveReading.isNotEmpty()) {
+            val rd = effectiveReading
             val bg = if (dark) (Palette.NIGHT or 0xFF000000.toInt()) else Palette.CARD
             val pInfo = Hatsuon.info(rd, headerAccent)
             val col = CardKit.patternColor(pInfo.pattern, dark)
@@ -380,13 +387,14 @@ class WordDetailView(
             var accentIdx = 0
             headerPitchView.isClickable = true
             headerPitchView.setOnClickListener {
-                if (w.pitchAccents.size > 1) {
-                    accentIdx = (accentIdx + 1) % w.pitchAccents.size
-                    val acc = w.pitchAccents[accentIdx]
+                if (effectivePitches.size > 1) {
+                    accentIdx = (accentIdx + 1) % effectivePitches.size
+                    val acc = effectivePitches[accentIdx]
                     val inf = Hatsuon.info(rd, acc)
                     val c = CardKit.patternColor(inf.pattern, dark)
                     headerPitchView.set(rd, acc, c, bg, scale = 0.52f * scaleFactor, showKana = true)
-                    showMessage("${inf.pattern.ja} ${inf.pattern.en} ($acc) [${accentIdx + 1}/${w.pitchAccents.size}]")
+                    headTv.setTextColor(c)
+                    showMessage("${inf.pattern.ja} ${inf.pattern.en} ($acc) [${accentIdx + 1}/${effectivePitches.size}]")
                 } else {
                     showMessage("${pInfo.pattern.ja} ${pInfo.pattern.en} ($headerAccent)")
                 }

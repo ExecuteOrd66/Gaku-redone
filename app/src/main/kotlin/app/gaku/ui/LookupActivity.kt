@@ -25,6 +25,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import app.gaku.GakuApp
 import app.gaku.R
+import app.gaku.cards.CardKit
+import app.gaku.cards.Hatsuon
 import app.gaku.dictionary.ReverseSearchResult
 import app.gaku.engine.ImmersionState
 import app.gaku.model.CardContext
@@ -83,8 +85,7 @@ class LookupActivity : BaseActivity(), WordActions {
                     textSize = 14f; minHeight = px(44)
                 }, lp(0, weight = 1.2f) { marginEnd = px(6) })
                 addView(context.outlinedButton("🔊 Speak") {
-                    val currentWord = currentFocusedWord?.reading?.ifEmpty { currentFocusedWord?.lemma }
-                    val t = currentWord ?: input.text.toString().trim()
+                    val t = sentence().ifBlank { input.text.toString().trim() }
                     if (t.isNotEmpty()) app.tts.speakAsync(t, app.settings.toTtsConfig())
                 }, lp(0, weight = 0.9f) { marginEnd = px(6) })
                 addView(context.outlinedButton("✦ Explain") {
@@ -214,15 +215,39 @@ class LookupActivity : BaseActivity(), WordActions {
     private fun renderTokens() {
         val p = parsed ?: return
         val sb = SpannableStringBuilder(p.text)
+        val isDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val defaultInk = if (isDark) Palette.NIGHT_INK else Palette.INK
+
         for (w in p.words) {
             if (!w.isLookupable || w.end > sb.length) continue
             val stColor = app.immersion.effectiveState(w).underlineColor
+
+            val term = w.lemma.ifEmpty { w.surface }
+            val rd = w.reading.ifEmpty { term }
+            val pitches = if (w.pitchAccents.isNotEmpty()) w.pitchAccents else runCatching { app.dictionary.pitch(term, rd) }.getOrDefault(emptyList())
+            val pattern = if (pitches.isNotEmpty()) {
+                Hatsuon.info(rd, pitches.first()).pattern
+            } else Hatsuon.Pattern.UNKNOWN
+
+            val tokenColor = if (pattern != Hatsuon.Pattern.UNKNOWN) {
+                CardKit.patternColor(pattern, isDark)
+            } else defaultInk
+
+            val wordWithPitch = if (w.pitchAccents.isEmpty() && pitches.isNotEmpty()) w.copy(pitchAccents = pitches) else w
+
             sb.setSpan(object : ClickableSpan() {
-                override fun onClick(v: View) = show(w)
-                override fun updateDrawState(ds: TextPaint) { ds.color = Palette.INK; ds.isUnderlineText = false }
+                override fun onClick(v: View) = show(wordWithPitch)
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.color = tokenColor
+                    ds.isUnderlineText = false
+                }
             }, w.start, w.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sb.setSpan(object : UnderlineSpan() {
-                override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = true; ds.underlineColor = stColor; ds.underlineThickness = dpi(3).toFloat() }
+                override fun updateDrawState(ds: TextPaint) {
+                    ds.isUnderlineText = true
+                    ds.underlineColor = stColor
+                    ds.underlineThickness = dpi(3).toFloat()
+                }
             }, w.start, w.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         tokens.text = sb
@@ -296,7 +321,7 @@ class LookupActivity : BaseActivity(), WordActions {
     }
 
     override fun onSpeak(word: ParsedWord, speakSentence: Boolean) {
-        val text = if (speakSentence) sentence().ifBlank { word.reading.ifEmpty { word.lemma } } else word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } }
+        val text = sentence().ifBlank { input.text.toString().trim().ifBlank { word.reading.ifEmpty { word.lemma.ifEmpty { word.surface } } } }
         app.tts.speakAsync(text, app.settings.toTtsConfig())
     }
 

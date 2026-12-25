@@ -80,6 +80,12 @@ class Settings(context: Context) : SrsSettings {
     val showFloatingToolbar get() = bool("show_floating_toolbar", true)
     val joyconEnabled get() = bool("joycon_enabled", true)
     val joyconEdge get() = str("joycon_edge", "right")
+    var joyconX: Int
+        get() = prefs.getInt("joycon_x", -1)
+        set(v) = prefs.edit().putInt("joycon_x", v).apply()
+    var joyconY: Int
+        get() = prefs.getInt("joycon_y", -1)
+        set(v) = prefs.edit().putInt("joycon_y", v).apply()
     val popupScalePct: Int
         get() = runCatching {
             prefs.getInt("popup_scale_pct", 100)

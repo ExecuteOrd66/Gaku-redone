@@ -355,6 +355,12 @@ object RubyAligner {
     }
 
     /**
+     * Boosted pitch accent category colors via [OklabContrastEngine] for dark mode and complex backgrounds.
+     */
+    fun boostedPitchColor(pattern: Hatsuon.Pattern, dark: Boolean = true): Int =
+        OklabContrastEngine.boostPitchColor(pattern, dark)
+
+    /**
      * Determines whether furigana for [targetRect] should be rendered based on line spacing constraints.
      * Prevents ruby badges from blocking the scanned characters on the line above in multi-line dense text.
      *
@@ -388,7 +394,7 @@ object RubyAligner {
 
     /**
      * Calculates the safe vertical position for horizontal ruby.
-     * GUARANTEE: The returned bottom is strictly <= targetTop - minMargin so ruby NEVER covers kanji!
+     * GUARANTEE: The returned top is strictly <= bottom - minMargin and safeTop never exceeds bottom!
      */
     fun clampHorizontalRubyTop(
         targetTop: Float,
@@ -397,14 +403,16 @@ object RubyAligner {
         minMargin: Float = 1.2f,
     ): Pair<Float, Float> {
         val bottom = targetTop - minMargin
+        val maxTop = bottom - minMargin
         var top = bottom - pillH
         if (constraint.hasLineAbove) {
-            val safeTop = constraint.lineAboveBottom + minMargin
+            val safeTop = minOf(constraint.lineAboveBottom + minMargin, maxTop)
             if (top < safeTop) {
-                // If space is tight, keep top >= safeTop, but NEVER push bottom down into the kanji!
+                // If space is tight, keep top >= safeTop, but safeTop must never exceed bottom!
                 top = safeTop
             }
         }
+        top = top.coerceAtMost(maxTop)
         return top to bottom
     }
 
@@ -419,13 +427,15 @@ object RubyAligner {
         minMargin: Float = 1.2f,
     ): Pair<Float, Float> {
         val left = targetRight + minMargin
+        val minRight = left + minMargin
         var right = left + pillW
         if (constraint.hasLineRight) {
-            val safeRight = constraint.lineRightLeft - minMargin
+            val safeRight = maxOf(constraint.lineRightLeft - minMargin, minRight)
             if (right > safeRight) {
                 right = safeRight
             }
         }
+        right = right.coerceAtLeast(minRight)
         return left to right
     }
 
@@ -502,4 +512,5 @@ object RubyAligner {
             }
         }
     }
+
 }

@@ -119,7 +119,11 @@ object CardCache {
     suspend fun complete(w: ParsedWord): ParsedWord = withContext(Dispatchers.IO) {
         val app = GakuApp.instance
         var r = w
-        if (r.pitchAccents.isEmpty() && r.reading.isNotEmpty()) r = r.copy(pitchAccents = runCatching { app.dictionary.pitch(r.lemma, r.reading) }.getOrDefault(emptyList()))
+        val term = r.lemma.ifEmpty { r.surface }
+        val rd = r.reading.ifEmpty { term }
+        if (r.pitchAccents.isEmpty() && term.isNotEmpty()) {
+            r = r.copy(pitchAccents = runCatching { app.dictionary.pitch(term, rd) }.getOrDefault(emptyList()))
+        }
         if (r.definitions.isEmpty()) r = runCatching { app.imported.enrich(ParsedText(r.lemma, listOf(r), "lookup"), app.settings.definitionLanguage).words.first() }.getOrDefault(r)
         val st = runCatching { app.review.local.status(r.lemma, r.reading) }.getOrNull() ?: runCatching { app.userDb.status(r.lemma, r.reading) }.getOrDefault(WordStatus.UNKNOWN)
         r = r.copy(status = st)

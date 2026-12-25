@@ -291,11 +291,12 @@ class Dictionary private constructor(
     fun pitch(expression: String, reading: String): List<Int> {
         val h = ensureHandle()
         if (h == 0L || expression.isEmpty()) return emptyList()
-        val hira = Kana.toHiragana(reading)
-        val direct = lookupPitchForKey(h, expression, reading, hira)
+        val rd = reading.ifEmpty { expression }
+        val hira = Kana.toHiragana(rd)
+        val direct = lookupPitchForKey(h, expression, rd, hira)
         if (direct.isNotEmpty()) return direct
         if (hira.isNotEmpty() && hira != expression) {
-            return lookupPitchForKey(h, hira, reading, hira)
+            return lookupPitchForKey(h, hira, rd, hira)
         }
         return emptyList()
     }
