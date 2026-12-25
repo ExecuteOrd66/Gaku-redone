@@ -1,296 +1,296 @@
 {
-  "versionName": "3.0.0-alpha8",
-  "versionCode": 2070,
+  "versionName": "3.0.0-alpha9",
+  "versionCode": 2080,
   "releaseNotes": "Zero-GMS, LiteRT 2.5.0 + Huawei Kirin DaVinci NPU, in-app bsdiff delta updates & Obtainium support.",
-  "releaseUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha8",
+  "releaseUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha9",
   "packages": [
     {
       "flavor": "standard",
       "abi": "arm64-v8a",
-      "apkName": "Gaku-v3.0.0-alpha8-arm64-v8a.apk",
-      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-arm64-v8a.apk",
-      "apkSha256": "0ad306e95d811a09eb05ed0fac083faf2b98a89d4d40554c7a1a967bf896b805",
-      "apkSizeBytes": 63579366,
+      "apkName": "Gaku-v3.0.0-alpha9-arm64-v8a.apk",
+      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-arm64-v8a.apk",
+      "apkSha256": "83ebd2a0b8676cf5ded64bca0f140e7bb0957b22db1f1475860842bb2115234d",
+      "apkSizeBytes": 63628521,
       "patches": [
-        {
-          "fromVersion": "3.0.0-alpha5",
-          "fromSha256": "1021c5ecbec6282c01c7fe48ee14f2aa35a0ca237a53db73f78ec8a2464060c6",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-arm64-v8a.patch",
-          "patchSha256": "e1ef70c74d0903b064a24b2a1bf641ef6485ad0df3990eb3c7a2a57efd9565ed",
-          "patchSizeBytes": 721155
-        },
-        {
-          "fromVersion": "v3.0.0-alpha5",
-          "fromSha256": "1021c5ecbec6282c01c7fe48ee14f2aa35a0ca237a53db73f78ec8a2464060c6",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-arm64-v8a.patch",
-          "patchSha256": "e1ef70c74d0903b064a24b2a1bf641ef6485ad0df3990eb3c7a2a57efd9565ed",
-          "patchSizeBytes": 721155
-        },
         {
           "fromVersion": "3.0.0-alpha7",
           "fromSha256": "ce8c567e0e1f0cd55836c2fc6df455812f0023c8a048e9f0fa06a9428af7ef02",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-arm64-v8a.patch",
-          "patchSha256": "1f8c2f7c2cbd4c250f9bf1e34f9ea3cc15f6be5c1cdc68e7d16edb8c13e2f466",
-          "patchSizeBytes": 674851
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-arm64-v8a.patch",
+          "patchSha256": "2f2cebf3a0f730ffa021984f6218c8ad47ac32c7543d66cc8ba35da15dc1a6a6",
+          "patchSizeBytes": 796287
         },
         {
           "fromVersion": "v3.0.0-alpha7",
           "fromSha256": "ce8c567e0e1f0cd55836c2fc6df455812f0023c8a048e9f0fa06a9428af7ef02",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-arm64-v8a.patch",
-          "patchSha256": "1f8c2f7c2cbd4c250f9bf1e34f9ea3cc15f6be5c1cdc68e7d16edb8c13e2f466",
-          "patchSizeBytes": 674851
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-arm64-v8a.patch",
+          "patchSha256": "2f2cebf3a0f730ffa021984f6218c8ad47ac32c7543d66cc8ba35da15dc1a6a6",
+          "patchSizeBytes": 796287
         },
         {
           "fromVersion": "3.0.0-alpha6",
           "fromSha256": "1824d5a2852e82a7e16d72252c5b697c1f56923386655711be1ba39551c267e4",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-arm64-v8a.patch",
-          "patchSha256": "44337ebb8571c29e1fd0f99b1a818920c8a39bb7d5a7562a4c38a1aaa7a53787",
-          "patchSizeBytes": 698799
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-arm64-v8a.patch",
+          "patchSha256": "e6a1f94dd68fc92af874cabd026f03ede01836d035ba47c066a333b7584cc8ba",
+          "patchSizeBytes": 815116
         },
         {
           "fromVersion": "v3.0.0-alpha6",
           "fromSha256": "1824d5a2852e82a7e16d72252c5b697c1f56923386655711be1ba39551c267e4",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-arm64-v8a.patch",
-          "patchSha256": "44337ebb8571c29e1fd0f99b1a818920c8a39bb7d5a7562a4c38a1aaa7a53787",
-          "patchSizeBytes": 698799
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-arm64-v8a.patch",
+          "patchSha256": "e6a1f94dd68fc92af874cabd026f03ede01836d035ba47c066a333b7584cc8ba",
+          "patchSizeBytes": 815116
+        },
+        {
+          "fromVersion": "3.0.0-alpha8",
+          "fromSha256": "0ad306e95d811a09eb05ed0fac083faf2b98a89d4d40554c7a1a967bf896b805",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-arm64-v8a.patch",
+          "patchSha256": "4fcd45a42986de13956923d2c92319ddeec36a2aea874f6b51d36f5d24f02326",
+          "patchSizeBytes": 730861
+        },
+        {
+          "fromVersion": "v3.0.0-alpha8",
+          "fromSha256": "0ad306e95d811a09eb05ed0fac083faf2b98a89d4d40554c7a1a967bf896b805",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-arm64-v8a.patch",
+          "patchSha256": "4fcd45a42986de13956923d2c92319ddeec36a2aea874f6b51d36f5d24f02326",
+          "patchSizeBytes": 730861
         }
       ]
     },
     {
       "flavor": "standard",
       "abi": "armeabi-v7a",
-      "apkName": "Gaku-v3.0.0-alpha8-armeabi-v7a.apk",
-      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-armeabi-v7a.apk",
-      "apkSha256": "4854997315b03c30117c4f43298b0fabe5d6ab8021d4555b3b564c8e94ce9903",
-      "apkSizeBytes": 59349242,
+      "apkName": "Gaku-v3.0.0-alpha9-armeabi-v7a.apk",
+      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-armeabi-v7a.apk",
+      "apkSha256": "f99fc3ac51f8494ce0d60ce3e85688bfc0a2b51866bacb79963d47383f940721",
+      "apkSizeBytes": 59398387,
       "patches": [
         {
-          "fromVersion": "3.0.0-alpha5",
-          "fromSha256": "2d9e0d6faa3278042900044a8c1f75153b36b7b7b707a213945f6a3e0efe13b5",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-armeabi-v7a.patch",
-          "patchSha256": "733f4910525bd058530c228f839ebce2dfbebe22b2b3c23c149d227403136418",
-          "patchSizeBytes": 730648
+          "fromVersion": "3.0.0-alpha8",
+          "fromSha256": "4854997315b03c30117c4f43298b0fabe5d6ab8021d4555b3b564c8e94ce9903",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-armeabi-v7a.patch",
+          "patchSha256": "2fd4276d81e9bb55742ab09ddd666ef499fefcdb828ecccd5ec8983db14ff370",
+          "patchSizeBytes": 750631
         },
         {
-          "fromVersion": "v3.0.0-alpha5",
-          "fromSha256": "2d9e0d6faa3278042900044a8c1f75153b36b7b7b707a213945f6a3e0efe13b5",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-armeabi-v7a.patch",
-          "patchSha256": "733f4910525bd058530c228f839ebce2dfbebe22b2b3c23c149d227403136418",
-          "patchSizeBytes": 730648
+          "fromVersion": "v3.0.0-alpha8",
+          "fromSha256": "4854997315b03c30117c4f43298b0fabe5d6ab8021d4555b3b564c8e94ce9903",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-armeabi-v7a.patch",
+          "patchSha256": "2fd4276d81e9bb55742ab09ddd666ef499fefcdb828ecccd5ec8983db14ff370",
+          "patchSizeBytes": 750631
         },
         {
           "fromVersion": "3.0.0-alpha6",
           "fromSha256": "a635b95cd0196ce9e946431a3b956dac47bb98a46b876d8125800b39b56283fe",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-armeabi-v7a.patch",
-          "patchSha256": "dbf99a56ad9061ac96446adb0a6d8320ed40d0e406a47f881ef782b4d6a4886f",
-          "patchSizeBytes": 708550
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-armeabi-v7a.patch",
+          "patchSha256": "8c403fe5c011d19d4dce11f3c89fcaef45e75fc218990b31569b84083d68c58e",
+          "patchSizeBytes": 818547
         },
         {
           "fromVersion": "v3.0.0-alpha6",
           "fromSha256": "a635b95cd0196ce9e946431a3b956dac47bb98a46b876d8125800b39b56283fe",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-armeabi-v7a.patch",
-          "patchSha256": "dbf99a56ad9061ac96446adb0a6d8320ed40d0e406a47f881ef782b4d6a4886f",
-          "patchSizeBytes": 708550
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-armeabi-v7a.patch",
+          "patchSha256": "8c403fe5c011d19d4dce11f3c89fcaef45e75fc218990b31569b84083d68c58e",
+          "patchSizeBytes": 818547
         },
         {
           "fromVersion": "3.0.0-alpha7",
           "fromSha256": "f661640e34a5645c050c1f9a9ed96a478245de7d6324578320649b2e8545219e",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-armeabi-v7a.patch",
-          "patchSha256": "b15515059f3ce4645918e686d57ac73071742d86db672440e2a3905738541901",
-          "patchSizeBytes": 675398
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-armeabi-v7a.patch",
+          "patchSha256": "a7bc9e45511214d5bded541a9673dbabcfbd7a3f7b3280d34cfa6f145f890843",
+          "patchSizeBytes": 797276
         },
         {
           "fromVersion": "v3.0.0-alpha7",
           "fromSha256": "f661640e34a5645c050c1f9a9ed96a478245de7d6324578320649b2e8545219e",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-armeabi-v7a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-armeabi-v7a.patch",
-          "patchSha256": "b15515059f3ce4645918e686d57ac73071742d86db672440e2a3905738541901",
-          "patchSizeBytes": 675398
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-armeabi-v7a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-armeabi-v7a.patch",
+          "patchSha256": "a7bc9e45511214d5bded541a9673dbabcfbd7a3f7b3280d34cfa6f145f890843",
+          "patchSizeBytes": 797276
         }
       ]
     },
     {
       "flavor": "huawei",
       "abi": "arm64-v8a",
-      "apkName": "Gaku-v3.0.0-alpha8-huawei-arm64-v8a.apk",
-      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-huawei-arm64-v8a.apk",
-      "apkSha256": "037276259c4b1c67f07091831b0c2894374ce13e3b698ad919741b04707c48f6",
-      "apkSizeBytes": 103241882,
+      "apkName": "Gaku-v3.0.0-alpha9-huawei-arm64-v8a.apk",
+      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-huawei-arm64-v8a.apk",
+      "apkSha256": "5bc85370e39e63e80c3231aa0193a58e8f68d62c4010f1a1efed75d5774b82c7",
+      "apkSizeBytes": 103291046,
       "patches": [
-        {
-          "fromVersion": "3.0.0-alpha5",
-          "fromSha256": "ab331a50646e658bf1e1cb80977a1b002857e49c0307a1169c99bbf4ccd0e41e",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-huawei-arm64-v8a.patch",
-          "patchSha256": "7e20f1e0c116424546b356b1b290933adb7cda026f713b27f0011df6d02f4971",
-          "patchSizeBytes": 716218
-        },
-        {
-          "fromVersion": "v3.0.0-alpha5",
-          "fromSha256": "ab331a50646e658bf1e1cb80977a1b002857e49c0307a1169c99bbf4ccd0e41e",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-huawei-arm64-v8a.patch",
-          "patchSha256": "7e20f1e0c116424546b356b1b290933adb7cda026f713b27f0011df6d02f4971",
-          "patchSizeBytes": 716218
-        },
         {
           "fromVersion": "3.0.0-alpha6",
           "fromSha256": "faaf0cfcb138845008f03b8b81916a6352e4dcd6fe90e26a3d13a22a32209f0b",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
-          "patchSha256": "1fd9c76e943c65b9be8307bc694f587a12279d9a59df7c2df96f17188aefd5d7",
-          "patchSizeBytes": 714332
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
+          "patchSha256": "792ecb5a37e0c7786b162c119df405c517fd253eb27d4870fcec200330e7f6ec",
+          "patchSizeBytes": 816138
         },
         {
           "fromVersion": "v3.0.0-alpha6",
           "fromSha256": "faaf0cfcb138845008f03b8b81916a6352e4dcd6fe90e26a3d13a22a32209f0b",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
-          "patchSha256": "1fd9c76e943c65b9be8307bc694f587a12279d9a59df7c2df96f17188aefd5d7",
-          "patchSizeBytes": 714332
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-huawei-arm64-v8a.patch",
+          "patchSha256": "792ecb5a37e0c7786b162c119df405c517fd253eb27d4870fcec200330e7f6ec",
+          "patchSizeBytes": 816138
+        },
+        {
+          "fromVersion": "3.0.0-alpha8",
+          "fromSha256": "037276259c4b1c67f07091831b0c2894374ce13e3b698ad919741b04707c48f6",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-huawei-arm64-v8a.patch",
+          "patchSha256": "697005921910d46da32d4224ac887c899b6a54c1082b3e0c7f4c05600bcd047e",
+          "patchSizeBytes": 738472
+        },
+        {
+          "fromVersion": "v3.0.0-alpha8",
+          "fromSha256": "037276259c4b1c67f07091831b0c2894374ce13e3b698ad919741b04707c48f6",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-huawei-arm64-v8a.patch",
+          "patchSha256": "697005921910d46da32d4224ac887c899b6a54c1082b3e0c7f4c05600bcd047e",
+          "patchSizeBytes": 738472
         },
         {
           "fromVersion": "3.0.0-alpha7",
           "fromSha256": "7225adef506c041564e58ea69fbe83d0a7289414f19c9d59e57dacdf74b39c69",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
-          "patchSha256": "a19a1d562682fc5fbcb65336df803800533177d485d3d8f0e010d262fba1fd42",
-          "patchSizeBytes": 658249
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
+          "patchSha256": "40dfc3fd6a64c8296c9861da8fd971f7e4d40274c7168d16d8c185d1a43e133a",
+          "patchSizeBytes": 788602
         },
         {
           "fromVersion": "v3.0.0-alpha7",
           "fromSha256": "7225adef506c041564e58ea69fbe83d0a7289414f19c9d59e57dacdf74b39c69",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
-          "patchSha256": "a19a1d562682fc5fbcb65336df803800533177d485d3d8f0e010d262fba1fd42",
-          "patchSizeBytes": 658249
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-huawei-arm64-v8a.patch",
+          "patchSha256": "40dfc3fd6a64c8296c9861da8fd971f7e4d40274c7168d16d8c185d1a43e133a",
+          "patchSizeBytes": 788602
         }
       ]
     },
     {
       "flavor": "standard",
       "abi": "universal",
-      "apkName": "Gaku-v3.0.0-alpha8-universal.apk",
-      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-universal.apk",
-      "apkSha256": "73cfe90c9fdd83180380056ae692d2d65d488432a039066da0cc097ebd69badf",
-      "apkSizeBytes": 90582185,
+      "apkName": "Gaku-v3.0.0-alpha9-universal.apk",
+      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-universal.apk",
+      "apkSha256": "286560e9cbb1104e8400ea1b4693d60e428bb3fd58b4896152b0d05796c36140",
+      "apkSizeBytes": 90631343,
       "patches": [
         {
-          "fromVersion": "3.0.0-alpha5",
-          "fromSha256": "573bf97823c19062847254dd6aa335e9cec44adb57a4e7bec49c2ee3268378ab",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-universal.patch",
-          "patchSha256": "c1e30225d4430f0b9c43793d8e17118e003ea07eff870eb27993667fe5407265",
-          "patchSizeBytes": 726447
+          "fromVersion": "3.0.0-alpha8",
+          "fromSha256": "73cfe90c9fdd83180380056ae692d2d65d488432a039066da0cc097ebd69badf",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-universal.patch",
+          "patchSha256": "7d963d1d28aeeb44670d71ca8c87992bd2a654dd344194598dd29cbe3a51ce08",
+          "patchSizeBytes": 731803
         },
         {
-          "fromVersion": "v3.0.0-alpha5",
-          "fromSha256": "573bf97823c19062847254dd6aa335e9cec44adb57a4e7bec49c2ee3268378ab",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-universal.patch",
-          "patchSha256": "c1e30225d4430f0b9c43793d8e17118e003ea07eff870eb27993667fe5407265",
-          "patchSizeBytes": 726447
-        },
-        {
-          "fromVersion": "3.0.0-alpha6",
-          "fromSha256": "c20de45f171ec4a954d4e5f82152d695e34a6409cf9b1a3baddb8dd6c0a1a037",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-universal.patch",
-          "patchSha256": "5806f3afdf580eb4dd9484c625b1ca4619766bf3d6a7b87832803c59d35dc271",
-          "patchSizeBytes": 706754
-        },
-        {
-          "fromVersion": "v3.0.0-alpha6",
-          "fromSha256": "c20de45f171ec4a954d4e5f82152d695e34a6409cf9b1a3baddb8dd6c0a1a037",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-universal.patch",
-          "patchSha256": "5806f3afdf580eb4dd9484c625b1ca4619766bf3d6a7b87832803c59d35dc271",
-          "patchSizeBytes": 706754
+          "fromVersion": "v3.0.0-alpha8",
+          "fromSha256": "73cfe90c9fdd83180380056ae692d2d65d488432a039066da0cc097ebd69badf",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-universal.patch",
+          "patchSha256": "7d963d1d28aeeb44670d71ca8c87992bd2a654dd344194598dd29cbe3a51ce08",
+          "patchSizeBytes": 731803
         },
         {
           "fromVersion": "3.0.0-alpha7",
           "fromSha256": "9a30ea0ee3789e630fb8c04f5878505ae5f4798f687efb20e1329576e36c6997",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-universal.patch",
-          "patchSha256": "c24fd25dd7248789b1572c48c9e4b42f983bc358bc66871384d7611d022071fe",
-          "patchSizeBytes": 680563
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-universal.patch",
+          "patchSha256": "2cef83c6975c53afd5fafda87895ecc11e4fe48c4975afeaff0b0c1e9d915abd",
+          "patchSizeBytes": 794470
         },
         {
           "fromVersion": "v3.0.0-alpha7",
           "fromSha256": "9a30ea0ee3789e630fb8c04f5878505ae5f4798f687efb20e1329576e36c6997",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-universal.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-universal.patch",
-          "patchSha256": "c24fd25dd7248789b1572c48c9e4b42f983bc358bc66871384d7611d022071fe",
-          "patchSizeBytes": 680563
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-universal.patch",
+          "patchSha256": "2cef83c6975c53afd5fafda87895ecc11e4fe48c4975afeaff0b0c1e9d915abd",
+          "patchSizeBytes": 794470
+        },
+        {
+          "fromVersion": "3.0.0-alpha6",
+          "fromSha256": "c20de45f171ec4a954d4e5f82152d695e34a6409cf9b1a3baddb8dd6c0a1a037",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-universal.patch",
+          "patchSha256": "c47ca60c7c258960a3193e92bf660424bc1f2fefc7820ce05d2d520f5e498a77",
+          "patchSizeBytes": 814384
+        },
+        {
+          "fromVersion": "v3.0.0-alpha6",
+          "fromSha256": "c20de45f171ec4a954d4e5f82152d695e34a6409cf9b1a3baddb8dd6c0a1a037",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-universal.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-universal.patch",
+          "patchSha256": "c47ca60c7c258960a3193e92bf660424bc1f2fefc7820ce05d2d520f5e498a77",
+          "patchSizeBytes": 814384
         }
       ]
     },
     {
       "flavor": "standard",
       "abi": "x86_64",
-      "apkName": "Gaku-v3.0.0-alpha8-x86_64.apk",
-      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-x86_64.apk",
-      "apkSha256": "586ef152533761ee9ac86635c7c2c5886f4a79fb5a06606c8dd2a5d783f85b7a",
-      "apkSizeBytes": 67166987,
+      "apkName": "Gaku-v3.0.0-alpha9-x86_64.apk",
+      "apkUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-x86_64.apk",
+      "apkSha256": "6338e0c64a18535eac9cf05f2b1e44b2a940fd0a3b93a2457d9d6e6549850870",
+      "apkSizeBytes": 67216163,
       "patches": [
         {
-          "fromVersion": "3.0.0-alpha5",
-          "fromSha256": "3df0d638c13945f8bed9beaf3e5a50a4b586f885352caa79dc43576ba0905be7",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-x86_64.patch",
-          "patchSha256": "eca608b055b50d74bfdb20aa43cd788cd00e1040653081f60ca35e1784f152fd",
-          "patchSizeBytes": 732484
+          "fromVersion": "3.0.0-alpha8",
+          "fromSha256": "586ef152533761ee9ac86635c7c2c5886f4a79fb5a06606c8dd2a5d783f85b7a",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-x86_64.patch",
+          "patchSha256": "6fa80268823af9acda623b93880369cac2cfe688620d71d1432d8114b7fb0115",
+          "patchSizeBytes": 751213
         },
         {
-          "fromVersion": "v3.0.0-alpha5",
-          "fromSha256": "3df0d638c13945f8bed9beaf3e5a50a4b586f885352caa79dc43576ba0905be7",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha5-x86_64.patch",
-          "patchSha256": "eca608b055b50d74bfdb20aa43cd788cd00e1040653081f60ca35e1784f152fd",
-          "patchSizeBytes": 732484
+          "fromVersion": "v3.0.0-alpha8",
+          "fromSha256": "586ef152533761ee9ac86635c7c2c5886f4a79fb5a06606c8dd2a5d783f85b7a",
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha8-x86_64.patch",
+          "patchSha256": "6fa80268823af9acda623b93880369cac2cfe688620d71d1432d8114b7fb0115",
+          "patchSizeBytes": 751213
         },
         {
           "fromVersion": "3.0.0-alpha6",
           "fromSha256": "4948b9656a33255c0a77b98bb42ecb2aa4f00045cf8901f944bcea796d09782a",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-x86_64.patch",
-          "patchSha256": "2736bf7530ef20769646191e30ab21c2ff07f03782e79a5632b36e974b55a7b3",
-          "patchSizeBytes": 707301
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-x86_64.patch",
+          "patchSha256": "8e91c89553018e620267d598793434e26078115674f43079d0edee16c4e84732",
+          "patchSizeBytes": 815986
         },
         {
           "fromVersion": "v3.0.0-alpha6",
           "fromSha256": "4948b9656a33255c0a77b98bb42ecb2aa4f00045cf8901f944bcea796d09782a",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha6-x86_64.patch",
-          "patchSha256": "2736bf7530ef20769646191e30ab21c2ff07f03782e79a5632b36e974b55a7b3",
-          "patchSizeBytes": 707301
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha6-x86_64.patch",
+          "patchSha256": "8e91c89553018e620267d598793434e26078115674f43079d0edee16c4e84732",
+          "patchSizeBytes": 815986
         },
         {
           "fromVersion": "3.0.0-alpha7",
           "fromSha256": "b8dc41f73b3aad44e6648b2d58214c32d26b4eb280d1deb295dc33d6813c6e2d",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-x86_64.patch",
-          "patchSha256": "2d1f8f1e12ae791abc20af08a81a6ea9c1d3862c2c7b359d8b0a34d1d81fb654",
-          "patchSizeBytes": 678587
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-x86_64.patch",
+          "patchSha256": "a241c4049f893f232376cb31a1b4b59ae03ee2e3860f96b6fb37b4509b75c8b4",
+          "patchSizeBytes": 800078
         },
         {
           "fromVersion": "v3.0.0-alpha7",
           "fromSha256": "b8dc41f73b3aad44e6648b2d58214c32d26b4eb280d1deb295dc33d6813c6e2d",
-          "patchName": "Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-x86_64.patch",
-          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha8/Gaku-v3.0.0-alpha8-from-3.0.0-alpha7-x86_64.patch",
-          "patchSha256": "2d1f8f1e12ae791abc20af08a81a6ea9c1d3862c2c7b359d8b0a34d1d81fb654",
-          "patchSizeBytes": 678587
+          "patchName": "Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-x86_64.patch",
+          "patchUrl": "https://github.com/ExecuteOrd66/Gaku-redone/releases/download/v3.0.0-alpha9/Gaku-v3.0.0-alpha9-from-3.0.0-alpha7-x86_64.patch",
+          "patchSha256": "a241c4049f893f232376cb31a1b4b59ae03ee2e3860f96b6fb37b4509b75c8b4",
+          "patchSizeBytes": 800078
         }
       ]
     }
