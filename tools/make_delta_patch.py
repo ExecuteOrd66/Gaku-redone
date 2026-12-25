@@ -303,10 +303,11 @@ def batch_generate_patches(
         patches = []
         old_match = old_map.get((flavor, abi))
         if old_match:
-            old_version_match = re.search(r"v?(\d+\.\d+\.\d+[-\w]*)", old_match.name)
+            old_version_match = re.search(r"v?(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)", old_match.name)
             old_ver_str = old_version_match.group(1) if old_version_match else "base"
+            clean_ver = old_ver_str.split("-arm")[0].split("-x86")[0].split("-uni")[0].split("-huawei")[0]
 
-            patch_name = f"Gaku-{tag_name}-from-{old_ver_str}-{flavor + '-' if flavor != 'standard' else ''}{abi}.patch"
+            patch_name = f"Gaku-{tag_name}-from-{clean_ver}-{flavor + '-' if flavor != 'standard' else ''}{abi}.patch"
             out_patch = out_dir / patch_name
 
             generate_delta_patch(old_match, new_apk, out_patch, verify=True)
@@ -316,7 +317,7 @@ def batch_generate_patches(
 
             patches.append(
                 {
-                    "fromVersion": old_ver_str,
+                    "fromVersion": clean_ver,
                     "fromSha256": sha256_file(old_match),
                     "patchName": patch_name,
                     "patchUrl": f"https://github.com/{repo}/releases/download/{tag_name}/{patch_name}",
@@ -324,6 +325,17 @@ def batch_generate_patches(
                     "patchSizeBytes": patch_size,
                 }
             )
+            if not clean_ver.startswith("v"):
+                patches.append(
+                    {
+                        "fromVersion": "v" + clean_ver,
+                        "fromSha256": sha256_file(old_match),
+                        "patchName": patch_name,
+                        "patchUrl": f"https://github.com/{repo}/releases/download/{tag_name}/{patch_name}",
+                        "patchSha256": patch_sha,
+                        "patchSizeBytes": patch_size,
+                    }
+                )
 
         manifest_packages.append(
             {

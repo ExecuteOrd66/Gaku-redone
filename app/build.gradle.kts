@@ -27,8 +27,8 @@ android {
         applicationId = "app.gaku.reader"
         minSdk = 28
         targetSdk = 36
-        versionCode = 203
-        versionName = "3.0.0-alpha4"
+        versionCode = 204
+        versionName = "3.0.0-alpha5"
 
         if (nativeCmakeFile.exists()) {
             externalNativeBuild {
@@ -49,6 +49,7 @@ android {
         }
     }
 
+    val defaultReleaseKeystore = rootProject.file("release.jks")
     signingConfigs {
         create("release") {
             if (keystoreProps.isNotEmpty()) {
@@ -61,7 +62,15 @@ android {
                 storePassword = System.getenv("GAKU_KEYSTORE_PASSWORD") ?: ""
                 keyAlias = System.getenv("GAKU_KEY_ALIAS") ?: ""
                 keyPassword = System.getenv("GAKU_KEY_PASSWORD") ?: ""
+            } else if (defaultReleaseKeystore.exists()) {
+                storeFile = defaultReleaseKeystore
+                storePassword = "gakupassword"
+                keyAlias = "gaku"
+                keyPassword = "gakupassword"
             }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
@@ -99,11 +108,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             applicationIdSuffix = ".debug"

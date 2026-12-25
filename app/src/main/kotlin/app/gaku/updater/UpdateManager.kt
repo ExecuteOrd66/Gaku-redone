@@ -40,11 +40,27 @@ class UpdateManager(
     companion object {
         const val GITHUB_OWNER = "ExecuteOrd66"
         const val GITHUB_REPO = "Gaku-redone"
+        const val RELEASES_LIST_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=10"
         const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         const val RAW_MANIFEST_URL = "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/main/dist/update-manifest.json"
         const val OBTAINIUM_DEEP_LINK = "obtainium://app/https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
         const val OBTAINIUM_INFO_URL = "https://obtainium.imranr.dev/"
         const val GITHUB_RELEASES_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+    }
+
+    /**
+     * Checks if pre-release and nightly updates should be included.
+     * Defaults to true if the app is currently running an alpha/beta/rc/nightly build,
+     * or if the user explicitly enabled it in Settings.
+     */
+    fun isPrereleaseChannelEnabled(): Boolean {
+        return try {
+            val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            val isCurrentPrerelease = BuildConfig.VERSION_NAME.contains(Regex("alpha|beta|rc|nightly|dev", RegexOption.IGNORE_CASE))
+            prefs.getBoolean("include_prereleases", isCurrentPrerelease)
+        } catch (e: Exception) {
+            true
+        }
     }
 
     /**
@@ -63,8 +79,9 @@ class UpdateManager(
 
     /**
      * Checks for updates by querying GitHub Releases or the fallback static manifest.
+     * @param includePrereleases whether to include pre-releases, betas, alphas, and nightlies.
      */
-    suspend fun checkForUpdates(): UpdateCheckResult = withContext(Dispatchers.IO) {
+    suspend fun checkForUpdates(includePrereleases: Boolean = isPrereleaseChannelEnabled()): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersionName = BuildConfig.VERSION_NAME
         val currentVersionCode = BuildConfig.VERSION_CODE
         val flavor = BuildConfig.FLAVOR
@@ -72,7 +89,7 @@ class UpdateManager(
         val baseSha256 = getInstalledApkSha256()
 
         // 1. Try GitHub Releases API
-        val release = fetchLatestGitHubRelease()
+        val release = fetchLatestGitHubRelease(includePrereleases)
             ?: fetchFallbackManifestRelease()
             ?: throw IllegalStateException("Could not fetch release information from GitHub API or raw fallback.")
 
@@ -318,15 +335,37 @@ class UpdateManager(
 
     // ---- Internal parsing helpers -------------------------------------------------------------
 
-    private fun fetchLatestGitHubRelease(): ReleaseInfo? {
-        val request = Request.Builder()
+    private fun fetchLatestGitHubRelease(includePrereleases: Boolean = isPrereleaseChannelEnabled()): ReleaseInfo? {
+        val listRequest = Request.Builder()
+            .url(RELEASES_LIST_API_URL)
+            .header("Accept", "application/vnd.github.v3+json")
+            .header("User-Agent", "Gaku-Updater/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        val listRelease = try {
+            httpClient.newCall(listRequest).execute().use { response ->
+                if (response.isSuccessful) {
+                    val body = response.body?.string()
+                    if (!body.isNullOrBlank()) {
+                        parseGitHubReleasesListJson(body, includePrereleases)
+                    } else null
+                } else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+
+        if (listRelease != null) return listRelease
+
+        // Fallback to /releases/latest if list query was empty or rate-limited
+        val latestRequest = Request.Builder()
             .url(RELEASES_API_URL)
             .header("Accept", "application/vnd.github.v3+json")
             .header("User-Agent", "Gaku-Updater/${BuildConfig.VERSION_NAME}")
             .build()
 
         return try {
-            httpClient.newCall(request).execute().use { response ->
+            httpClient.newCall(latestRequest).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val body = response.body?.string() ?: return null
                 parseGitHubReleaseJson(body)
@@ -432,7 +471,7 @@ class UpdateManager(
         } else null
     }
 
-    private fun findMatchingPatchAsset(
+    fun findMatchingPatchAsset(
         assets: List<ReleaseAsset>,
         flavor: String,
         primaryAbi: String,
@@ -440,13 +479,14 @@ class UpdateManager(
     ): ReleaseAsset? {
         val isHuawei = flavor.equals("huawei", ignoreCase = true)
         val cleanFrom = fromVersion.removePrefix("v").lowercase(Locale.US)
+        val baseFrom = cleanFrom.split("-arm")[0].split("-x86")[0].split("-uni")[0].split("-huawei")[0]
 
         return assets.find { asset ->
             val n = asset.name.lowercase(Locale.US)
             n.endsWith(".patch") &&
                 (if (isHuawei) n.contains("huawei") else !n.contains("huawei")) &&
                 n.contains(primaryAbi.lowercase(Locale.US)) &&
-                (n.contains(cleanFrom) || n.contains("from-v$cleanFrom") || n.contains("from-$cleanFrom"))
+                (n.contains(cleanFrom) || n.contains(baseFrom) || n.contains("from-v$baseFrom") || n.contains("from-$baseFrom"))
         }
     }
 
@@ -468,6 +508,10 @@ class UpdateManager(
             ?: Regex("\"html_url\"\\s*:\\s*\"([^\"]+)\"").find(jsonStr)?.groupValues?.get(1)
             ?: GITHUB_RELEASES_WEB_URL
         val publishedAt = runCatching { JSONObject(jsonStr).optString("published_at") }.getOrNull()
+        val isPrerelease = Regex("\"prerelease\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean()
+            ?: runCatching { JSONObject(jsonStr).optBoolean("prerelease", false) }.getOrDefault(false)
+        val isDraft = Regex("\"draft\"\\s*:\\s*(true|false)").find(jsonStr)?.groupValues?.get(1)?.toBoolean()
+            ?: runCatching { JSONObject(jsonStr).optBoolean("draft", false) }.getOrDefault(false)
 
         val assets = mutableListOf<ReleaseAsset>()
         val jsonAssets = runCatching { JSONObject(jsonStr).optJSONArray("assets") }.getOrNull()
@@ -508,7 +552,38 @@ class UpdateManager(
             htmlUrl = htmlUrl,
             publishedAt = publishedAt,
             assets = assets,
+            isPrerelease = isPrerelease,
+            isDraft = isDraft,
         )
+    }
+
+    fun parseGitHubReleasesListJson(jsonStr: String, includePrereleases: Boolean): ReleaseInfo? {
+        val trimmed = jsonStr.trim()
+        if (trimmed.startsWith("[")) {
+            val releaseBlocks = Regex("\\{[\\s\\S]*?\"tag_name\"[\\s\\S]*?\\}(?=\\s*,|\\s*\\])").findAll(trimmed).map { it.value }.toList()
+            if (releaseBlocks.isNotEmpty()) {
+                for (block in releaseBlocks) {
+                    val isDraft = Regex("\"draft\"\\s*:\\s*true").containsMatchIn(block)
+                    val isPrerelease = Regex("\"prerelease\"\\s*:\\s*true").containsMatchIn(block)
+                    if (isDraft) continue
+                    if (!includePrereleases && isPrerelease) continue
+                    return parseGitHubReleaseJson(block)
+                }
+            }
+
+            val arr = runCatching { JSONArray(trimmed) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val isDraft = obj.optBoolean("draft", false)
+                    val isPrerelease = obj.optBoolean("prerelease", false)
+                    if (isDraft) continue
+                    if (!includePrereleases && isPrerelease) continue
+                    return parseGitHubReleaseJson(obj.toString())
+                }
+            }
+        }
+        return parseGitHubReleaseJson(trimmed)
     }
 
     private fun parseUpdateManifestJson(jsonStr: String): UpdateManifest? {
@@ -563,15 +638,28 @@ class UpdateManager(
         }
     }
 
-    private fun isVersionNewer(newVer: String, currentVer: String, newCode: Int, currentCode: Int): Boolean {
+    fun isVersionNewer(newVer: String, currentVer: String, newCode: Int, currentCode: Int): Boolean {
         if (newCode > 0 && currentCode > 0 && newCode != currentCode) {
             return newCode > currentCode
         }
         val cleanNew = newVer.removePrefix("v").trim()
         val cleanCur = currentVer.removePrefix("v").trim()
-        if (cleanNew == cleanCur) return false
+        if (cleanNew.equals(cleanCur, ignoreCase = true)) return false
 
-        // Simple semver comparison: compare core major.minor.patch
+        // Nightly handling (e.g. nightly-20261225 or nightly-YYYYMMDD-HHMM)
+        val isNewNightly = cleanNew.contains("nightly", ignoreCase = true)
+        val isCurNightly = cleanCur.contains("nightly", ignoreCase = true)
+        if (isNewNightly && isCurNightly) {
+            val dateNew = Regex("\\d{8,}").find(cleanNew)?.value ?: ""
+            val dateCur = Regex("\\d{8,}").find(cleanCur)?.value ?: ""
+            if (dateNew.isNotEmpty() && dateCur.isNotEmpty()) {
+                return dateNew > dateCur
+            }
+            return cleanNew > cleanCur
+        }
+        if (isNewNightly && !isCurNightly) return true
+
+        // Core semver comparison: compare core major.minor.patch
         val newParts = cleanNew.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
         val curParts = cleanCur.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
 
@@ -582,12 +670,30 @@ class UpdateManager(
             if (n != c) return n > c
         }
 
-        // If core version matches (e.g. 3.0.0-alpha3 vs 3.0.0-alpha2)
+        // Core semver matches: compare pre-release suffixes (e.g. alpha5 vs alpha4, beta1 vs alpha5, stable vs alpha)
+        val newSuffix = cleanNew.substringAfter("-", "")
+        val curSuffix = cleanCur.substringAfter("-", "")
+
+        if (newSuffix.isEmpty() && curSuffix.isNotEmpty()) return true
+        if (newSuffix.isNotEmpty() && curSuffix.isEmpty()) return false
+
+        val newSuffixNum = Regex("\\d+").find(newSuffix)?.value?.toIntOrNull()
+        val curSuffixNum = Regex("\\d+").find(curSuffix)?.value?.toIntOrNull()
+        val newSuffixType = newSuffix.filter { it.isLetter() }.lowercase(Locale.US)
+        val curSuffixType = curSuffix.filter { it.isLetter() }.lowercase(Locale.US)
+
+        if (newSuffixType == curSuffixType && newSuffixNum != null && curSuffixNum != null) {
+            return newSuffixNum > curSuffixNum
+        }
+
         return cleanNew > cleanCur
     }
 
-    private fun parseVersionCodeFromTag(tag: String): Int {
+    fun parseVersionCodeFromTag(tag: String): Int {
         val numbers = Regex("\\d+").findAll(tag).map { it.value.toIntOrNull() ?: 0 }.toList()
+        if (numbers.size >= 4) {
+            return numbers[0] * 10000 + numbers[1] * 1000 + numbers[2] * 100 + numbers[3]
+        }
         if (numbers.size >= 3) {
             return numbers[0] * 10000 + numbers[1] * 100 + numbers[2]
         }

@@ -179,4 +179,62 @@ class UpdateManagerTest {
         val expectedSha = MessageDigest.getInstance("SHA-256").digest(dummyBaseApk.readBytes()).joinToString("") { "%02x".format(it) }
         assertEquals(expectedSha, sha256)
     }
+
+    @Test
+    fun testParseGitHubReleasesListJson() {
+        val jsonArray = """
+        [
+          {
+            "tag_name": "v3.0.0-alpha5",
+            "name": "Gaku v3.0.0-alpha5: Permanent Signing",
+            "prerelease": true,
+            "draft": false,
+            "body": "Alpha 5",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0-alpha5",
+            "assets": []
+          },
+          {
+            "tag_name": "v3.0.0",
+            "name": "Gaku v3.0.0 Stable",
+            "prerelease": false,
+            "draft": false,
+            "body": "Stable release",
+            "html_url": "https://github.com/ExecuteOrd66/Gaku-redone/releases/tag/v3.0.0",
+            "assets": []
+          }
+        ]
+        """.trimIndent()
+
+        val prerelease = updateManager.parseGitHubReleasesListJson(jsonArray, includePrereleases = true)
+        assertNotNull(prerelease)
+        assertEquals("v3.0.0-alpha5", prerelease?.tagName)
+        assertTrue(prerelease?.isPrerelease == true)
+
+        val stable = updateManager.parseGitHubReleasesListJson(jsonArray, includePrereleases = false)
+        assertNotNull(stable)
+        assertEquals("v3.0.0", stable?.tagName)
+        assertFalse(stable?.isPrerelease == true)
+    }
+
+    @Test
+    fun testVersionComparison() {
+        // Alpha progression
+        assertTrue(updateManager.isVersionNewer("3.0.0-alpha5", "3.0.0-alpha4", 0, 0))
+        assertTrue(updateManager.isVersionNewer("3.0.0-alpha4", "3.0.0-alpha3", 0, 0))
+        assertFalse(updateManager.isVersionNewer("3.0.0-alpha3", "3.0.0-alpha4", 0, 0))
+        assertFalse(updateManager.isVersionNewer("3.0.0-alpha4", "3.0.0-alpha4", 0, 0))
+
+        // Stable over prerelease
+        assertTrue(updateManager.isVersionNewer("3.0.0", "3.0.0-alpha5", 0, 0))
+        assertFalse(updateManager.isVersionNewer("3.0.0-alpha5", "3.0.0", 0, 0))
+
+        // Semver bump
+        assertTrue(updateManager.isVersionNewer("3.0.1", "3.0.0", 0, 0))
+        assertTrue(updateManager.isVersionNewer("3.1.0", "3.0.5", 0, 0))
+
+        // Nightlies
+        assertTrue(updateManager.isVersionNewer("nightly-20261226", "nightly-20261225", 0, 0))
+        assertFalse(updateManager.isVersionNewer("nightly-20261224", "nightly-20261225", 0, 0))
+        assertTrue(updateManager.isVersionNewer("nightly-20261226", "3.0.0", 0, 0))
+    }
 }

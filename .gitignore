@@ -8,6 +8,7 @@ captures/
 .cxx/
 keystore.properties
 *.jks
+!release.jks
 *.keystore
 /release/
 /keystore/

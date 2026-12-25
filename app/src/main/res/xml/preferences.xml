@@ -107,6 +107,12 @@
             app:title="Check for updates"
             app:summary="Tap to check for new release or delta patch"
             app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
+            app:key="include_prereleases"
+            app:title="Include pre-release &amp; nightly builds"
+            app:summary="Receive alpha, beta, and nightly updates in addition to stable releases"
+            app:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <Preference
             app:key="open_in_obtainium"
             app:title="Open in Obtainium"

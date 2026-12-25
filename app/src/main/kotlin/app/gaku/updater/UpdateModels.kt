@@ -14,6 +14,8 @@ data class ReleaseInfo(
     val htmlUrl: String,
     val publishedAt: String? = null,
     val assets: List<ReleaseAsset> = emptyList(),
+    val isPrerelease: Boolean = false,
+    val isDraft: Boolean = false,
 )
 
 /**

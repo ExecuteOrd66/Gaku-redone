@@ -222,7 +222,10 @@ class Settings(context: Context) : SrsSettings {
     override val srsMode get() = str("srs_mode", "auto")
     override val fsrsVersion get() = str("fsrs_version", "FSRS-7")
     override val desiredRetention get() = str("desired_retention", "0.90").toDoubleOrNull()?.coerceIn(0.80, 0.95) ?: 0.90
-    override val newCardsPerDay get() = str("new_per_day", "20").toIntOrNull()?.coerceIn(0, 9999) ?: 20
+    // Updates
+    var includePrereleases: Boolean
+        get() = bool("include_prereleases", true)
+        set(v) = prefs.edit().putBoolean("include_prereleases", v).apply()
 
     var onboarded: Boolean
         get() = bool("onboarded", false)

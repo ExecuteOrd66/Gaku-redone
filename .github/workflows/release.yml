@@ -81,7 +81,7 @@ jobs:
 
       - name: Stage Artifacts & Generate Delta Patches
         run: |
-          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}"
+          TAG_NAME="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}"
 
           # Fetch previous release APKs for bsdiff delta generation
           PREV_TAG=$(gh release list -R ${{ github.repository }} --limit 5 --json tagName --jq '[.[].tagName | select(. != "'"$TAG_NAME"'")][0]' || true)
@@ -116,9 +116,9 @@ jobs:
       - name: Upload APKs and Delta Patches to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}
-          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }} (Virtual Joycon, Ergonomic Popup, Safe Furigana)"
-          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha4' }}/RELEASE_NOTES.md
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}
+          name: "Gaku-redone ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }} (Permanent Signing, In-App Prerelease Channels, Fast CI)"
+          body_path: dist/${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-alpha5' }}/RELEASE_NOTES.md
           prerelease: true
           files: |
             dist/release-assets/*.apk
